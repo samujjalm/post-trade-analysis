@@ -17,6 +17,10 @@ No third-party packages — standard library only. Python 3.9+ (syntax verified 
 3.9; developed on 3.14). Plotly loads from a CDN, so the generated report needs a
 network connection to draw its charts.
 
+**[COMMANDS.md](COMMANDS.md)** is a verified command reference: every flag, the
+screener recipes, terminal snippets for inspecting signals, error paths, and measured
+timings.
+
 ---
 
 ## What's in the box
