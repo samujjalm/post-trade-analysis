@@ -8,7 +8,7 @@ for a written read of the flow.
 
     python3 tradeview.py --isin DE0005493365
     python3 tradeview.py --isin DE0005493365 --bucket 30 --open
-    python3 tradeview.py --top 25
+    python3 tradeview.py --top 25 --side buy
 
 Zero third-party dependencies - standard library only. Plotly loads from a CDN in
 the generated HTML, so the report needs a network connection to draw its charts.
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import hashlib
 import json
 import math
@@ -27,11 +28,12 @@ import subprocess
 import sys
 import webbrowser
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, NamedTuple
 
 import render
+import signals
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -41,9 +43,9 @@ SUMMARY_DIR = CACHE_DIR / "daily"
 ANALYSIS_DIR = CACHE_DIR / "analysis"
 
 # Bump when the shape of a cached daily summary changes, to invalidate old files.
-SUMMARY_VERSION = 3
+SUMMARY_VERSION = 5
 # Bump when the analysis prompt or its payload changes, to invalidate old answers.
-ANALYSIS_VERSION = 2
+ANALYSIS_VERSION = 3
 
 # Two matched ("M") prints of the same size and price within this window are one
 # trade reported from both sides. See docs in README.
@@ -62,6 +64,15 @@ SIZE_TIERS: list[tuple[str, float, float]] = [
 
 LATE_SESSION_MINUTES = 90
 MAX_TRADES_TO_PLOT = 8_000
+
+
+def log(msg: str = "") -> None:
+    """Progress and status go to stderr, so stdout carries only data.
+
+    This is what lets `--top ... --csv` be piped into another tool without the
+    progress lines landing in the middle of the rows.
+    """
+    print(msg, file=sys.stderr, flush=True)
 
 
 class Trade(NamedTuple):
@@ -138,7 +149,8 @@ def load_trade_file(path: Path) -> tuple[list[Trade], dict]:
     trades: list[Trade] = []
     skipped = 0
 
-    with path.open("r", newline="", encoding="utf-8-sig") as fh:
+    opener = gzip.open if path.name.endswith(".gz") else open
+    with opener(path, "rt", newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         required = {
             "Trading day & Trading time UTC",
@@ -203,8 +215,8 @@ def summarise_day(trades: list[Trade]) -> dict:
         if a is None:
             a = agg[t.isin] = {
                 "n": 0, "qty": 0.0, "notional": 0.0,
-                "buy_n": 0, "buy_notional": 0.0,
-                "sell_n": 0, "sell_notional": 0.0,
+                "buy_n": 0, "buy_notional": 0.0, "buy_qty": 0.0,
+                "sell_n": 0, "sell_notional": 0.0, "sell_qty": 0.0,
                 "matched_n": 0, "matched_notional": 0.0,
                 "open": t.price, "high": t.price, "low": t.price, "close": t.price,
                 "first_ts": t.ts, "last_ts": t.ts,
@@ -216,9 +228,11 @@ def summarise_day(trades: list[Trade]) -> dict:
         if t.side == "B":
             a["buy_n"] += 1
             a["buy_notional"] += v
+            a["buy_qty"] += t.qty
         elif t.side == "S":
             a["sell_n"] += 1
             a["sell_notional"] += v
+            a["sell_qty"] += t.qty
         else:
             a["matched_n"] += 1
             a["matched_notional"] += v
@@ -238,6 +252,17 @@ def summarise_day(trades: list[Trade]) -> dict:
         directional = a["buy_notional"] + a["sell_notional"]
         a["buy_share"] = a["buy_notional"] / directional if directional else None
         a["net_notional"] = a["buy_notional"] - a["sell_notional"]
+        # Trim before this goes to disk: a year of sessions x 14k instruments adds up,
+        # and the open/close prices have already been resolved from these timestamps.
+        a.pop("first_ts", None)
+        a.pop("last_ts", None)
+        for k in ("notional", "buy_notional", "sell_notional", "matched_notional",
+                  "net_notional", "vwap"):
+            a[k] = round(a[k], 4)
+        for k in ("qty", "buy_qty", "sell_qty"):
+            a[k] = round(a[k], 4)
+        if a["buy_share"] is not None:
+            a["buy_share"] = round(a["buy_share"], 6)
 
     market = market_baseline(agg)
     return {"version": SUMMARY_VERSION, "date": session_date(trades), "market": market, "isins": agg}
@@ -272,24 +297,50 @@ def market_baseline(agg: dict[str, dict]) -> dict:
     }
 
 
+def data_files() -> list[Path]:
+    """Every trade list in the store, plain or gzipped, oldest first."""
+    return sorted(
+        list(DATA_DIR.glob("*.csv")) + list(DATA_DIR.glob("*.csv.gz")),
+        key=lambda p: p.name,
+    )
+
+
 def summary_path(date: str) -> Path:
-    return SUMMARY_DIR / f"{date}.json"
+    # Gzipped: a summary covers every instrument that traded, which is ~2.7 MB of JSON
+    # per session. Over a year of history that is most of a gigabyte uncompressed.
+    return SUMMARY_DIR / f"{date}.json.gz"
+
+
+_FILE_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 
 def get_day_summary(path: Path, *, refresh: bool = False) -> dict:
-    """Load a day's summary from cache, computing and storing it on first sight."""
+    """Load a day's summary from cache, computing and storing it on first sight.
+
+    The cache is addressed by the session date parsed from the filename, so a lookup
+    reads at most one summary. Scanning every cached summary instead would mean
+    re-parsing the whole cache once per file - quadratic, and each summary is megabytes.
+    """
     stat = path.stat()
     fingerprint = f"{stat.st_size}:{int(stat.st_mtime)}:{SUMMARY_VERSION}"
 
-    for candidate in sorted(SUMMARY_DIR.glob("*.json")):
-        try:
-            cached = json.loads(candidate.read_text())
-        except (json.JSONDecodeError, OSError):
-            continue
-        if cached.get("source") == path.name and cached.get("fingerprint") == fingerprint:
-            if not refresh:
-                return cached
+    if not refresh:
+        m = _FILE_DATE_RE.search(path.name)
+        if m:
+            candidate = summary_path(m.group(1))
+            if candidate.exists():
+                try:
+                    with gzip.open(candidate, "rt", encoding="utf-8") as fh:
+                        cached = json.load(fh)
+                    if (cached.get("source") == path.name
+                            and cached.get("fingerprint") == fingerprint):
+                        return cached
+                except (json.JSONDecodeError, OSError, EOFError):
+                    pass
 
+    # Cache miss: parsing a session takes about a second, and a fresh store has
+    # dozens of them, so say what is happening rather than sitting silent.
+    log(f"    summarising {path.name}")
     trades, meta = load_trade_file(path)
     summary = summarise_day(trades)
     summary["source"] = path.name
@@ -297,14 +348,15 @@ def get_day_summary(path: Path, *, refresh: bool = False) -> dict:
     summary["meta"] = meta
 
     SUMMARY_DIR.mkdir(parents=True, exist_ok=True)
-    summary_path(summary["date"]).write_text(json.dumps(summary))
+    with gzip.open(summary_path(summary["date"]), "wt", encoding="utf-8", compresslevel=6) as fh:
+        json.dump(summary, fh)
     return summary
 
 
 def build_history(focus_isin: str, exclude_date: str, *, refresh: bool = False) -> list[dict]:
     """Per-day series for one ISIN across every trade list in the data store."""
     history: list[dict] = []
-    for path in sorted(DATA_DIR.glob("*.csv")):
+    for path in data_files():
         try:
             summary = get_day_summary(path, refresh=refresh)
         except (OSError, SystemExit):
@@ -317,9 +369,13 @@ def build_history(focus_isin: str, exclude_date: str, *, refresh: bool = False) 
         history.append(
             {
                 "date": summary["date"],
+                "open": entry["open"],
+                "high": entry["high"],
+                "low": entry["low"],
                 "close": entry["close"],
                 "vwap": entry["vwap"],
                 "net_notional": entry["net_notional"],
+                "delta_shares": entry.get("buy_qty", 0.0) - entry.get("sell_qty", 0.0),
                 "notional": entry["notional"],
                 "buy_share": entry["buy_share"],
                 "trades": entry["n"],
@@ -357,6 +413,7 @@ def time_buckets(trades: list[Trade], bucket_minutes: int, session: tuple[int, i
             b = buckets[key] = {
                 "start": key, "n": 0, "qty": 0.0, "notional": 0.0,
                 "buy": 0.0, "sell": 0.0, "matched": 0.0,
+                "buy_qty": 0.0, "sell_qty": 0.0,
                 "open": t.price, "high": t.price, "low": t.price, "close": t.price,
                 "_first": t.ts, "_last": t.ts,
             }
@@ -366,8 +423,10 @@ def time_buckets(trades: list[Trade], bucket_minutes: int, session: tuple[int, i
         b["notional"] += v
         if t.side == "B":
             b["buy"] += v
+            b["buy_qty"] += t.qty
         elif t.side == "S":
             b["sell"] += v
+            b["sell_qty"] += t.qty
         else:
             b["matched"] += v
         b["high"] = max(b["high"], t.price)
@@ -378,14 +437,18 @@ def time_buckets(trades: list[Trade], bucket_minutes: int, session: tuple[int, i
             b["_first"], b["open"] = t.ts, t.price
 
     out: list[dict] = []
-    cumulative = 0.0
+    cumulative = 0.0       # notional, for sizing
+    cum_shares = 0.0       # shares - this is the series the signals run on
     cursor = start
     while cursor <= end_ms:
         b = buckets.get(cursor)
         if b:
             b["net"] = b["buy"] - b["sell"]
+            b["delta_shares"] = b["buy_qty"] - b["sell_qty"]
             cumulative += b["net"]
+            cum_shares += b["delta_shares"]
             b["cumulative_net"] = cumulative
+            b["cum_delta_shares"] = cum_shares
             b["vwap"] = b["notional"] / b["qty"] if b["qty"] else None
             b.pop("_first", None)
             b.pop("_last", None)
@@ -395,7 +458,8 @@ def time_buckets(trades: list[Trade], bucket_minutes: int, session: tuple[int, i
                 {
                     "start": cursor, "n": 0, "qty": 0.0, "notional": 0.0,
                     "buy": 0.0, "sell": 0.0, "matched": 0.0, "net": 0.0,
-                    "cumulative_net": cumulative, "vwap": None,
+                    "buy_qty": 0.0, "sell_qty": 0.0, "delta_shares": 0.0,
+                    "cumulative_net": cumulative, "cum_delta_shares": cum_shares, "vwap": None,
                     "open": None, "high": None, "low": None, "close": None,
                 }
             )
@@ -561,7 +625,7 @@ def analyse_isin(
     for t in trades:
         venues[t.venue or "unknown"] += 1
 
-    return {
+    result = {
         "isin": isin,
         "date": summary["date"],
         "session": {"start": session[0], "end": session[1]},
@@ -580,9 +644,12 @@ def analyse_isin(
         "flow": {
             "trades": len(trades), "qty": qty, "notional": notional,
             "buy_trades": len(buys), "buy_notional": buy_notional,
+            "buy_qty": sum(t.qty for t in buys),
             "sell_trades": len(sells), "sell_notional": sell_notional,
+            "sell_qty": sum(t.qty for t in sells),
             "matched_trades": len(matched), "matched_notional": sum(t.notional for t in matched),
             "net_notional": buy_notional - sell_notional,
+            "net_shares": sum(t.qty for t in buys) - sum(t.qty for t in sells),
             "buy_share": buy_share,
             "avg_trade_notional": notional / len(trades),
             "avg_buy_notional": buy_notional / len(buys) if buys else None,
@@ -621,6 +688,9 @@ def analyse_isin(
         "trades_truncated": max(0, len(trades) - MAX_TRADES_TO_PLOT),
     }
 
+    result["signals"] = signals.compute(result, history, bucket_minutes)
+    return result
+
 
 # --------------------------------------------------------------------------- #
 # Claude analysis via the local CLI
@@ -643,7 +713,7 @@ small German retail venue. Three limits are load-bearing, and your note must res
 
 ## Your task
 
-Write the note in exactly these five sections, using markdown `##` headings:
+Write the note in exactly these six sections, using markdown `##` headings:
 
 ## What the flow says
 What the buy/sell split, its position versus the market baseline, the shape of the cumulative \
@@ -653,9 +723,18 @@ net flow through the day, and the trade-size mix actually show. Be concrete and 
 Did price and flow point the same way? Name the divergence explicitly if there was one, and say \
 what that pattern typically means. Reference VWAP and where the close sat in the day's range.
 
+## Setup conditions
+Work through `signals.checklist`. Say which conditions are met and which are not, and what the \
+combination adds up to. Treat a cumulative-delta divergence as the important one: it is the \
+difference between absorption (buyers taking supply at a level) and simple dip-buying. If the \
+checklist is mostly unmet or unavailable, say the setup has not formed. Do not describe an \
+oscillator marked unavailable as if it had a value, and where an oscillator is labelled intraday, \
+note that it is computed from this venue's prints alone.
+
 ## Levels that matter
 Support and resistance from the volume profile - point of control, value area edges, VWAP, the \
-day's high and low. Give prices, and say what each level is built on.
+day's high and low, and the swing levels in `signals.structure`. Give prices, and say what each \
+level is built on.
 
 ## Two scenarios
 A bullish and a bearish path for the next session. Each needs a specific invalidation price - \
@@ -673,7 +752,7 @@ Three or four concrete, observable things that would confirm or kill each scenar
 - Quote real numbers from the payload. Never invent a figure that is not in it.
 - If price and flow disagree, that tension is the most interesting thing in the data. Lead with it.
 - No preamble, no restating these instructions. Start at the first heading.
-- Keep it under 600 words.
+- Keep it under 750 words.
 
 ## Data
 
@@ -696,12 +775,29 @@ def build_analysis_payload(metrics: dict) -> dict:
             "sell": round(b["sell"], 2),
             "net": round(b["net"], 2),
             "cumulative_net": round(b["cumulative_net"], 2),
+            "cumulative_delta_shares": round(b["cum_delta_shares"], 2),
             "close": b["close"],
             "vwap": round(b["vwap"], 4) if b["vwap"] else None,
             "trades": b["n"],
         }
         for b in metrics["buckets"] if b["n"] > 0
     ]
+
+    sig = metrics["signals"]
+    osc_summary = {}
+    for key in ("daily_oscillators", "intraday_oscillators"):
+        o = sig[key]
+        osc_summary[key] = (
+            {"label": o["label"], "available": False,
+             "bars": o["bars"], "bars_needed": o["bars_needed"]}
+            if not o["available"] else
+            {"label": o["label"], "available": True, "bars": o["bars"],
+             "rsi": round(o["rsi"], 1) if o["rsi"] is not None else None,
+             "rsi_state": o["rsi_state"],
+             "stoch_k": round(o["stoch_k"], 1) if o["stoch_k"] is not None else None,
+             "stoch_d": round(o["stoch_d"], 1) if o["stoch_d"] is not None else None,
+             "stoch_state": o["stoch_state"], "stoch_turning_up": o["stoch_turning_up"]}
+        )
 
     vp = metrics["volume_profile"]
     return {
@@ -737,7 +833,39 @@ def build_analysis_payload(metrics: dict) -> dict:
             }
             for t in metrics["largest_trades"][:10]
         ],
+        "signals": {
+            "cumulative_delta_shares": round(sig["delta"]["final_cum_shares"], 2),
+            "divergence": {
+                "bullish": [_divergence_summary(d) for d in sig["divergence"]["bullish"]],
+                "bearish": [_divergence_summary(d) for d in sig["divergence"]["bearish"]],
+            },
+            "absorption": {
+                "at_lows": sig["absorption"]["at_lows"],
+                "at_highs": sig["absorption"]["at_highs"],
+                "top_events": [
+                    {"time_utc": datetime.fromtimestamp(e["time"] / 1000, timezone.utc).strftime("%H:%M"),
+                     "delta_shares": round(e["delta_shares"], 2),
+                     "result_bps": round(e["result_bps"], 1),
+                     "close": e["close"]}
+                    for e in sig["absorption"]["events"]
+                ],
+            },
+            "structure": sig["structure"],
+            "oscillators": osc_summary,
+            "checklist": sig["checklist"],
+        },
         "prior_sessions": metrics["history"][-10:],
+    }
+
+
+def _divergence_summary(d: dict) -> dict:
+    return {
+        "from": {"time_utc": datetime.fromtimestamp(d["from"]["time"] / 1000, timezone.utc).strftime("%H:%M"),
+                 "price": d["from"]["price"], "cumulative_delta_shares": round(d["from"]["delta"], 2)},
+        "to": {"time_utc": datetime.fromtimestamp(d["to"]["time"] / 1000, timezone.utc).strftime("%H:%M"),
+               "price": d["to"]["price"], "cumulative_delta_shares": round(d["to"]["delta"], 2)},
+        "price_change_pct": round(d["price_change_pct"], 3),
+        "delta_change_shares": round(d["delta_change"], 2),
     }
 
 
@@ -804,10 +932,10 @@ def resolve_source(args) -> Path:
         if not target.exists():
             DATA_DIR.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-            print(f"  ingested {path.name} into data/")
+            log(f"  ingested {path.name} into data/")
         return target
 
-    candidates = sorted(DATA_DIR.glob("*.csv"))
+    candidates = data_files()
     if not candidates:
         raise SystemExit(
             f"No trade lists in {DATA_DIR}. Add one with --file <path-to-csv>."
@@ -820,24 +948,72 @@ def resolve_source(args) -> Path:
     return candidates[-1]
 
 
-def print_top(summary: dict, n: int) -> None:
+def print_top(summary: dict, n: int, *, side: str = "both", min_trades: int = BASELINE_MIN_TRADES,
+              as_csv: bool = False) -> None:
+    """Rank the session's instruments by net flow.
+
+    `side` picks the direction: "buy" ranks by the largest net buying, "sell" by the
+    largest net selling, "both" by the largest imbalance either way. Ranking is by net
+    notional in EUR, so it answers "where did the most money lean", which large caps
+    will tend to dominate - the `vs base` column is what shows how one-sided the flow
+    was relative to the instrument's own turnover.
+    """
     rows = [
-        (isin, a) for isin, a in summary["isins"].items() if a["n"] >= BASELINE_MIN_TRADES
+        (isin, a) for isin, a in summary["isins"].items()
+        if a["n"] >= min_trades and a["net_notional"] is not None
     ]
-    rows.sort(key=lambda r: abs(r[1]["net_notional"]), reverse=True)
+
+    if side == "buy":
+        rows = [r for r in rows if r[1]["net_notional"] > 0]
+        rows.sort(key=lambda r: r[1]["net_notional"], reverse=True)
+        heading = f"largest net BUY (top {n})"
+    elif side == "sell":
+        rows = [r for r in rows if r[1]["net_notional"] < 0]
+        rows.sort(key=lambda r: r[1]["net_notional"])
+        heading = f"largest net SELL (top {n})"
+    else:
+        rows.sort(key=lambda r: abs(r[1]["net_notional"]), reverse=True)
+        heading = f"strongest directional flow, either way (top {n})"
 
     market = summary["market"]
     baseline = market["buy_share"]
-    print(f"\n  Session {summary['date']} - strongest directional flow")
-    print(f"  Market baseline buy share: {baseline:.1%} (net flow is measured against this)\n")
+    selected = rows[:n]
+
+    def excess_of(a: dict) -> float:
+        if a["buy_share"] is None or not baseline:
+            return 0.0
+        return (a["buy_share"] - baseline) * 100
+
+    def change_of(a: dict) -> float:
+        return (a["close"] / a["open"] - 1) * 100 if a["open"] else 0.0
+
+    if as_csv:
+        w = csv.writer(sys.stdout)
+        w.writerow(["isin", "date", "trades", "notional", "net_notional", "buy_share",
+                    "excess_vs_market_pp", "open", "close", "change_pct", "vwap"])
+        for isin, a in selected:
+            w.writerow([
+                isin, summary["date"], a["n"], f"{a['notional']:.2f}",
+                f"{a['net_notional']:.2f}",
+                f"{a['buy_share']:.6f}" if a["buy_share"] is not None else "",
+                f"{excess_of(a):.2f}", a["open"], a["close"],
+                f"{change_of(a):.4f}", f"{a['vwap']:.4f}",
+            ])
+        return
+
+    print(f"\n  Session {summary['date']} - {heading}")
+    print(f"  Market baseline buy share: {baseline:.1%} (net flow is measured against this)")
+    noun = "instrument" if len(rows) == 1 else "instruments"
+    prints = "print" if min_trades == 1 else "prints"
+    print(f"  {len(rows):,} {noun} qualify with >= {min_trades} {prints}\n")
     print(f"  {'ISIN':<14} {'trades':>7} {'notional':>12} {'net':>13} {'buy%':>7} {'vs base':>8} {'chg%':>7}")
     print("  " + "-" * 74)
-    for isin, a in rows[:n]:
-        excess = (a["buy_share"] - baseline) * 100 if a["buy_share"] is not None and baseline else 0.0
-        chg = (a["close"] / a["open"] - 1) * 100 if a["open"] else 0.0
+    if not selected:
+        print(f"  (nothing matched - try a lower --min-trades)")
+    for isin, a in selected:
         print(
             f"  {isin:<14} {a['n']:>7,} {a['notional']:>12,.0f} {a['net_notional']:>+13,.0f} "
-            f"{(a['buy_share'] or 0) * 100:>6.1f}% {excess:>+7.1f}p {chg:>+6.2f}%"
+            f"{(a['buy_share'] or 0) * 100:>6.1f}% {excess_of(a):>+7.1f}p {change_of(a):>+6.2f}%"
         )
     print()
 
@@ -852,6 +1028,11 @@ def main() -> int:
     p.add_argument("--date", help="Use the trade list in data/ matching this date")
     p.add_argument("--bucket", type=int, default=15, help="Time-bucket width in minutes (default 15)")
     p.add_argument("--top", type=int, metavar="N", help="List the N ISINs with the strongest net flow and exit")
+    p.add_argument("--side", choices=("buy", "sell", "both"), default="both",
+                   help="Direction for --top: largest net buying, net selling, or either (default both)")
+    p.add_argument("--min-trades", type=int, default=BASELINE_MIN_TRADES, metavar="N",
+                   help=f"Minimum prints for --top to include an instrument (default {BASELINE_MIN_TRADES})")
+    p.add_argument("--csv", action="store_true", help="Emit --top as CSV on stdout instead of a table")
     p.add_argument("--no-analysis", action="store_true", help="Skip the Claude analysis")
     p.add_argument("--refresh", action="store_true", help="Ignore caches and recompute everything")
     p.add_argument("--model", help="Model for the Claude CLI (default: your CLI default)")
@@ -865,11 +1046,12 @@ def main() -> int:
         d.mkdir(parents=True, exist_ok=True)
 
     source = resolve_source(args)
-    print(f"  reading {source.name}")
+    log(f"  reading {source.name}")
     summary = get_day_summary(source, refresh=args.refresh)
 
     if args.top is not None:
-        print_top(summary, args.top)
+        print_top(summary, args.top, side=args.side, min_trades=args.min_trades,
+                  as_csv=args.csv)
         return 0
 
     isin = args.isin.strip().upper()
@@ -878,30 +1060,30 @@ def main() -> int:
 
     trades, meta = load_trade_file(source)
     if meta["matched_prints_collapsed"]:
-        print(f"  collapsed {meta['matched_prints_collapsed']:,} double-printed matched trades")
+        log(f"  collapsed {meta['matched_prints_collapsed']:,} double-printed matched trades")
 
     history = build_history(isin, exclude_date=summary["date"], refresh=args.refresh)
     if history:
-        print(f"  found {len(history)} prior session(s) for {isin}")
+        log(f"  found {len(history)} prior session(s) for {isin}")
 
-    print(f"  computing metrics for {isin}")
+    log(f"  computing metrics for {isin}")
     metrics = analyse_isin(isin, trades, summary, args.bucket, history)
     c = metrics["confidence"]
-    print(f"  confidence: {c['tier']} ({c['score']}/100) - {metrics['flow']['trades']:,} trades")
+    log(f"  confidence: {c['tier']} ({c['score']}/100) - {metrics['flow']['trades']:,} trades")
 
     if args.no_analysis:
         analysis = {"status": "skipped", "text": "", "error": None}
     else:
-        print("  asking claude for a read of the flow ...")
+        log("  asking claude for a read of the flow ...")
         analysis = run_claude_analysis(metrics, refresh=args.refresh, model=args.model)
         if analysis["status"] == "cached":
-            print("  using cached analysis (--refresh to regenerate)")
+            log("  using cached analysis (--refresh to regenerate)")
         elif analysis["status"] == "error":
-            print(f"  analysis failed: {analysis['error']}")
+            log(f"  analysis failed: {analysis['error']}")
 
     out = REPORT_DIR / f"{isin}_{metrics['date']}.html"
     out.write_text(render.build_report(metrics, analysis, meta), encoding="utf-8")
-    print(f"\n  report: {out}\n")
+    log(f"\n  report: {out}\n")
 
     if args.open:
         webbrowser.open(out.as_uri())

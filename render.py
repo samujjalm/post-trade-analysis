@@ -246,6 +246,62 @@ def _tier_table(m: dict) -> str:
     )
 
 
+_STATE_MARK = {"met": "&#10003;", "unmet": "&#8212;", "unavailable": "&#183;"}
+
+
+def _checklist_table(m: dict) -> str:
+    """Conditions as met / not met / unavailable, each with the number behind it."""
+    cl = m["signals"]["checklist"]
+    rows = []
+    for r in cl["rows"]:
+        if r["state"] == "met":
+            cls = {"bullish": "buy-side", "bearish": "sell-side"}.get(r["favours"], "")
+            verdict = r["favours"].capitalize() if r["favours"] != "neutral" else "Met"
+        elif r["state"] == "unmet":
+            cls, verdict = "state-unmet", "Not met"
+        else:
+            cls, verdict = "state-na", "No data"
+        rows.append(
+            "<tr>"
+            f"<td class='mark {cls}'>{_STATE_MARK[r['state']]}</td>"
+            f"<td>{html.escape(r['name'])}</td>"
+            f"<td class='{cls}'>{verdict}</td>"
+            f"<td class='ev'>{html.escape(r['evidence'])}</td>"
+            "</tr>"
+        )
+
+    t = cl["tally"]
+    summary = (
+        f"<p class='tally'>"
+        f"<span class='buy-side'>{t['bullish']} bullish</span> &middot; "
+        f"<span class='sell-side'>{t['bearish']} bearish</span> &middot; "
+        f"{t['unmet']} not met &middot; {t['unavailable']} without data"
+        f"</p>"
+    )
+    return summary + (
+        "<table class='checklist'><thead><tr><th></th><th>Condition</th><th>Verdict</th>"
+        "<th>Evidence</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+    )
+
+
+def _divergence_note(m: dict) -> str:
+    div = m["signals"]["divergence"]
+    if not div["bullish"] and not div["bearish"]:
+        return "<p class='muted-note'>No qualifying divergence between price swings and delta swings this session.</p>"
+    out = []
+    for d in div["bullish"] + div["bearish"]:
+        word = "absorbed" if d["kind"] == "bullish" else "distributed"
+        cls = "buy-side" if d["kind"] == "bullish" else "sell-side"
+        out.append(
+            f"<li><span class='{cls}'>{d['kind'].capitalize()}</span>: "
+            f"{_hhmm(d['from']['time'])} &rarr; {_hhmm(d['to']['time'])}, "
+            f"price {d['from']['price']:,.2f} &rarr; {d['to']['price']:,.2f} "
+            f"({d['price_change_pct']:+.2f}%) while cumulative delta {word} "
+            f"{d['delta_change']:+,.0f} shares.</li>"
+        )
+    return "<ul class='divlist'>" + "".join(out) + "</ul>"
+
+
 def _analysis_section(analysis: dict, m: dict) -> str:
     status = analysis.get("status")
     if status == "skipped":
@@ -387,6 +443,19 @@ th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--bor
 th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase;
   letter-spacing: 0.05em; position: sticky; top: 0; background: var(--surface); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+table.checklist td.ev { white-space: normal; color: var(--ink2); font-size: 12.5px;
+  min-width: 260px; }
+table.checklist td.mark { width: 26px; text-align: center; font-size: 14px; }
+.state-unmet { color: var(--muted); } .state-na { color: var(--muted); opacity: 0.75; }
+p.tally { margin: 0 0 14px; font-size: 13px; color: var(--ink2); }
+p.tally span { font-weight: 600; }
+ul.divlist { margin: 14px 0 0; padding-left: 20px; font-size: 13px; color: var(--ink2); }
+ul.divlist li { margin-bottom: 6px; max-width: 84ch; }
+ul.divlist span { font-weight: 600; }
+#chart-delta { height: 460px; }
+#chart-osc { height: 340px; }
+.osc-note { color: var(--muted); font-size: 12.5px; margin: 0; padding: 22px 0; }
 
 .prose h2 { font-size: 15px; margin: 22px 0 8px; }
 .prose h3 { font-size: 14px; margin: 18px 0 6px; }
@@ -653,7 +722,107 @@ function drawTiers(t) {
   Plotly.react('chart-tiers', traces, layout, CONFIG);
 }
 
-/* ---------- 4. Session history (two single-measure charts, never a dual axis) ---------- */
+/* ---------- 4. Price vs cumulative delta, with divergences drawn in ---------- */
+function drawDelta(t) {
+  const S = D.signals;
+  if (!S || S.series.times.length < 3) return;
+  const x = S.series.times, px = S.series.closes, cv = S.series.cvd;
+
+  const traces = [
+    { x: x, y: px, type: 'scatter', mode: 'lines', name: 'Price',
+      line: { color: t.ink, width: 2 },
+      hovertemplate: '%{x|%H:%M}<br>%{y:,.3f}<extra>Price</extra>',
+      xaxis: 'x', yaxis: 'y', showlegend: false },
+    { x: x, y: cv, type: 'scatter', mode: 'lines', name: 'Cumulative delta',
+      line: { color: t.ink, width: 2 },
+      hovertemplate: '%{x|%H:%M}<br>%{y:+,.0f} shares<extra>Cum. delta</extra>',
+      xaxis: 'x2', yaxis: 'y2', showlegend: false }
+  ];
+
+  // Swing points on both series - the divergence test compares these, so show them.
+  for (const [idxs, axSuffix, series] of [[S.pivots.lows, '', px], [S.pivots.highs, '', px],
+                                          [S.pivots.lows, '2', cv], [S.pivots.highs, '2', cv]]) {
+    traces.push({
+      x: idxs.map(i => x[i]), y: idxs.map(i => series[i]),
+      type: 'scatter', mode: 'markers', hoverinfo: 'skip',
+      marker: { size: 8, color: t.muted, line: { width: 2, color: t.surface } },
+      xaxis: 'x' + axSuffix, yaxis: 'y' + axSuffix, showlegend: false
+    });
+  }
+
+  // One connector per divergence, on both panels, so the disagreement is visible.
+  let legendShown = { bullish: false, bearish: false };
+  for (const d of S.divergences) {
+    const col = d.kind === 'bullish' ? t.buy : t.sell;
+    for (const [suffix, series] of [['', px], ['2', cv]]) {
+      traces.push({
+        x: [x[d.from_idx], x[d.to_idx]], y: [series[d.from_idx], series[d.to_idx]],
+        type: 'scatter', mode: 'lines',
+        name: d.kind === 'bullish' ? 'Bullish divergence' : 'Bearish divergence',
+        legendgroup: d.kind,
+        line: { color: col, width: 2, dash: 'dash' }, hoverinfo: 'skip',
+        xaxis: 'x' + suffix, yaxis: 'y' + suffix,
+        showlegend: suffix === '' && !legendShown[d.kind]
+      });
+      if (suffix === '') legendShown[d.kind] = true;
+    }
+  }
+
+  const layout = Object.assign(base(t), {
+    margin: { l: 74, r: 24, t: 34, b: 46 },
+    xaxis:  ax(t, { domain: [0, 1], anchor: 'y', showticklabels: false, showgrid: false }),
+    xaxis2: ax(t, { domain: [0, 1], anchor: 'y2', matches: 'x', showgrid: false }),
+    yaxis:  ax(t, { domain: [0.54, 1.0], tickformat: ',.2f',
+                    title: { text: 'Price EUR', font: { size: 11, color: t.muted } } }),
+    yaxis2: ax(t, { domain: [0, 0.44], tickformat: ',.0f', zeroline: true,
+                    title: { text: 'Cum. delta (shares)', font: { size: 11, color: t.muted } } })
+  });
+
+  Plotly.react('chart-delta', traces, layout, CONFIG);
+}
+
+/* ---------- 5. Oscillators ---------- */
+function drawOsc(t) {
+  const o = D.signals && D.signals.osc;
+  if (!o || !o.available) return;
+  const x = o.times, hf = o.hoverfmt;
+
+  const band = (y0, y1, yref) => ({
+    type: 'rect', xref: 'paper', x0: 0, x1: 1, yref: yref, y0: y0, y1: y1,
+    fillcolor: t.muted, opacity: 0.12, line: { width: 0 }, layer: 'below'
+  });
+
+  const traces = [
+    { x: x, y: o.rsi, type: 'scatter', mode: 'lines', name: 'RSI',
+      line: { color: t.ink, width: 2 }, connectgaps: false,
+      hovertemplate: '%{x|' + hf + '}<br>RSI %{y:.1f}<extra></extra>',
+      xaxis: 'x', yaxis: 'y', showlegend: false },
+    { x: x, y: o.k, type: 'scatter', mode: 'lines', name: '%K',
+      line: { color: t.ink, width: 2 }, connectgaps: false,
+      hovertemplate: '%{x|' + hf + '}<br>%K %{y:.1f}<extra></extra>',
+      xaxis: 'x2', yaxis: 'y2' },
+    { x: x, y: o.d, type: 'scatter', mode: 'lines', name: '%D',
+      line: { color: t.muted, width: 2 }, connectgaps: false,
+      hovertemplate: '%{x|' + hf + '}<br>%D %{y:.1f}<extra></extra>',
+      xaxis: 'x2', yaxis: 'y2' }
+  ];
+
+  const layout = Object.assign(base(t), {
+    margin: { l: 56, r: 24, t: 34, b: 46 },
+    legend: { orientation: 'h', y: 1.12, x: 0, font: { size: 12, color: t.ink2 } },
+    xaxis:  ax(t, { domain: [0, 1], anchor: 'y', showticklabels: false, showgrid: false }),
+    xaxis2: ax(t, { domain: [0, 1], anchor: 'y2', matches: 'x', showgrid: false }),
+    yaxis:  ax(t, { domain: [0.56, 1.0], range: [0, 100], tickvals: [0, 30, 50, 70, 100],
+                    title: { text: 'RSI', font: { size: 11, color: t.muted } } }),
+    yaxis2: ax(t, { domain: [0, 0.44], range: [0, 100], tickvals: [0, 20, 50, 80, 100],
+                    title: { text: 'Stoch', font: { size: 11, color: t.muted } } }),
+    shapes: [band(0, 30, 'y'), band(70, 100, 'y'), band(0, 20, 'y2'), band(80, 100, 'y2')]
+  });
+
+  Plotly.react('chart-osc', traces, layout, CONFIG);
+}
+
+/* ---------- 6. Session history (two single-measure charts, never a dual axis) ---------- */
 function drawHistory(t) {
   if (!D.history.length) return;
   const d = D.history.map(h => h.date);
@@ -665,20 +834,23 @@ function drawHistory(t) {
   }], Object.assign(base(t), {
     showlegend: false, bargap: 0.35,
     margin: { l: 70, r: 20, t: 30, b: 46 },
-    xaxis: ax(t, { type: 'category', showgrid: false }),
+    xaxis: ax(t, { showgrid: false, tickformat: '%b %d' }),
     yaxis: ax(t, { title: { text: 'Net flow EUR', font: { size: 11, color: t.muted } },
                    tickformat: ',.0f', zeroline: true })
   }), CONFIG);
 
+  // Past ~25 sessions the markers collide into a solid band - drop to a bare line.
+  const dense = D.history.length > 25;
   Plotly.react('chart-hist-price', [{
-    x: d, y: D.history.map(h => h.close), type: 'scatter', mode: 'lines+markers',
+    x: d, y: D.history.map(h => h.close), type: 'scatter',
+    mode: dense ? 'lines' : 'lines+markers',
     name: 'Close', line: { color: t.ink, width: 2 },
     marker: { size: 8, color: t.ink, line: { width: 2, color: t.surface } },
     hovertemplate: '%{x}<br>Close %{y:,.3f}<extra></extra>', showlegend: false
   }], Object.assign(base(t), {
     showlegend: false,
     margin: { l: 70, r: 20, t: 30, b: 46 },
-    xaxis: ax(t, { type: 'category', showgrid: false }),
+    xaxis: ax(t, { showgrid: false, tickformat: '%b %d' }),
     yaxis: ax(t, { title: { text: 'Close EUR', font: { size: 11, color: t.muted } },
                    tickformat: ',.2f' })
   }), CONFIG);
@@ -686,7 +858,7 @@ function drawHistory(t) {
 
 function drawAll() {
   const t = THEMES[currentTheme()];
-  drawTape(t); drawProfile(t); drawTiers(t); drawHistory(t);
+  drawTape(t); drawProfile(t); drawTiers(t); drawDelta(t); drawOsc(t); drawHistory(t);
 }
 
 document.getElementById('theme-toggle').addEventListener('click', () => {
@@ -739,10 +911,17 @@ def build_report(m: dict, analysis: dict, meta: dict) -> str:
             {"label": t["label"], "buy": round(t["buy"], 2), "sell": round(t["sell"], 2)}
             for t in m["size_tiers"] if t["n"] > 0
         ],
-        "history": [
-            {"date": h["date"], "net": round(h["net_notional"], 2), "close": h["close"]}
-            for h in m["history"]
-        ],
+        # Today is appended so the series ends on the session being reported - seeing
+        # where it sits against its own recent history is the whole point of the panel.
+        "history": (
+            [
+                {"date": h["date"], "net": round(h["net_notional"], 2), "close": h["close"]}
+                for h in m["history"]
+            ]
+            + [{"date": m["date"], "net": round(m["flow"]["net_notional"], 2),
+                "close": m["price"]["close"]}]
+        ) if m["history"] else [],
+        "signals": _signals_payload(m),
     }
 
     sess = f"{_hhmm(m['session']['start'])}-{_hhmm(m['session']['end'])} UTC"
@@ -765,6 +944,39 @@ def build_report(m: dict, analysis: dict, meta: dict) -> str:
       </div>
     </section>"""
 
+    osc = payload["signals"]["osc"]
+    daily = m["signals"]["daily_oscillators"]
+    if osc["available"] and osc["scope"] == "daily":
+        osc_hint = (
+            f"RSI({14}) and stochastic on daily closes from your history store "
+            f"({daily['bars']} sessions)."
+        )
+        osc_body = '<div id="chart-osc" class="chart"></div>'
+    elif osc["available"]:
+        osc_hint = (
+            f"Computed on {m['bucket_minutes']}-minute buckets from this venue's prints alone "
+            "&mdash; treat it as a weak signal, not the instrument's oscillator. This venue is a "
+            "fraction of the traded volume, so the real oscillator lives on the primary listing "
+            f"venue's price series. Daily values switch on automatically once "
+            f"{daily['missing']} more session{'' if daily['missing'] == 1 else 's'} "
+            f"{'is' if daily['missing'] == 1 else 'are'} in <code>data/</code>."
+        )
+        osc_body = '<div id="chart-osc" class="chart"></div>'
+    else:
+        osc_hint = "Neither daily nor intraday bars are sufficient yet."
+        osc_body = (
+            f"<p class='osc-note'>Daily RSI needs {daily['bars_needed']} sessions; "
+            f"{daily['bars']} available. Add more trade lists to <code>data/</code>.</p>"
+        )
+
+    oscillators_block = f"""
+    <section class="card">
+      <div class="card-head"><h2>Oscillators</h2>
+        <span class="stamp">{html.escape(osc['label'])}</span></div>
+      <p class="hint">{osc_hint}</p>
+      {osc_body}
+    </section>"""
+
     analysis_html = _analysis_section(analysis, m)
     rel = m["relative"]
     baseline_pct = pct((rel["market_buy_share"] or 0) * 100)
@@ -781,6 +993,9 @@ def build_report(m: dict, analysis: dict, meta: dict) -> str:
         .replace("{{BASELINE}}", baseline_pct) \
         .replace("{{COLLAPSED}}", f"{meta['matched_prints_collapsed']:,}") \
         .replace("{{TILES}}", _tiles(m)) \
+        .replace("{{CHECKLIST}}", _checklist_table(m)) \
+        .replace("{{DIVERGENCE}}", _divergence_note(m)) \
+        .replace("{{OSCILLATORS}}", oscillators_block) \
         .replace("{{BUCKET_TABLE}}", _bucket_table(m)) \
         .replace("{{TIER_TABLE}}", _tier_table(m)) \
         .replace("{{LARGEST_TABLE}}", _largest_table(m)) \
@@ -794,6 +1009,46 @@ def build_report(m: dict, analysis: dict, meta: dict) -> str:
 
 def _iso(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _signals_payload(m: dict) -> dict:
+    """Series and markers the divergence and oscillator charts need."""
+    sig = m["signals"]
+    ser = sig["series"]
+
+    # Prefer the daily oscillators: computed from real session closes, they describe
+    # the instrument. The intraday pair only describes this venue's own prints.
+    daily, intraday = sig["daily_oscillators"], sig["intraday_oscillators"]
+    if daily["available"]:
+        dates = [h["date"] for h in m["history"]] + [m["date"]]
+        osc = {
+            "available": True, "label": daily["label"], "scope": "daily",
+            "times": dates, "hoverfmt": "%Y-%m-%d",
+            "rsi": daily["rsi_series"], "k": daily["stoch_k_series"], "d": daily["stoch_d_series"],
+        }
+    elif intraday["available"]:
+        osc = {
+            "available": True, "label": intraday["label"], "scope": "intraday",
+            "times": [_iso(t) for t in ser["times"]], "hoverfmt": "%H:%M",
+            "rsi": intraday["rsi_series"], "k": intraday["stoch_k_series"],
+            "d": intraday["stoch_d_series"],
+        }
+    else:
+        osc = {"available": False, "label": daily["label"], "scope": "none"}
+
+    return {
+        "series": {
+            "times": [_iso(t) for t in ser["times"]],
+            "closes": ser["closes"],
+            "cvd": [round(v, 2) for v in ser["cvd_shares"]],
+        },
+        "pivots": {"highs": ser["pivot_highs"], "lows": ser["pivot_lows"]},
+        "divergences": [
+            {"kind": d["kind"], "from_idx": d["from"]["idx"], "to_idx": d["to"]["idx"]}
+            for d in sig["divergence"]["bullish"] + sig["divergence"]["bearish"]
+        ],
+        "osc": osc,
+    }
 
 
 _PAGE = """<!DOCTYPE html>
@@ -817,6 +1072,15 @@ _PAGE = """<!DOCTYPE html>
   </header>
 
   {{TILES}}
+
+  <section class="card">
+    <div class="card-head"><h2>Setup conditions</h2></div>
+    <p class="hint">Each condition met, not met, or lacking the data to judge, with the
+    number behind it. Deliberately not reduced to a single score: these conditions are
+    not independent, not equally weighted, and none has yet been tested against forward
+    returns on this venue. The tally counts conditions &mdash; it does not rank the setup.</p>
+    {{CHECKLIST}}
+  </section>
 
   <section class="card">
     <div class="card-head"><h2>Intraday tape</h2></div>
@@ -852,6 +1116,20 @@ _PAGE = """<!DOCTYPE html>
       </details>
     </section>
   </div>
+
+  <section class="card">
+    <div class="card-head"><h2>Delta &amp; divergence</h2></div>
+    <p class="hint">Price above, cumulative delta below, both marked at their swing
+    points. Delta is measured in <strong>shares</strong>, not notional: a notional delta
+    shrinks as price falls, which works directly against a test looking for higher lows
+    while price makes lower lows. A dashed connector marks where the two series
+    disagree &mdash; price making a lower low while delta makes a higher low is buyers
+    absorbing the supply.</p>
+    <div id="chart-delta" class="chart"></div>
+    {{DIVERGENCE}}
+  </section>
+
+  {{OSCILLATORS}}
 
   {{HISTORY}}
 

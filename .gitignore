@@ -1,0 +1,55 @@
+# --- tradeview generated output -------------------------------------------
+# Everything here is rebuilt from the trade lists in data/ by re-running the
+# script. None of it belongs in history.
+
+# Per-day ISIN summaries and cached Claude answers (several MB per session)
+cache/
+
+# Generated HTML reports
+reports/
+
+# --- market data ----------------------------------------------------------
+# Official trade lists run ~7 MB raw / ~2 MB gzipped per session and accumulate
+# daily. Committing them bloats the repo quickly, and `python3 fetch_data.py`
+# re-downloads any session the exchange still publishes (about a year back).
+# Drop the ignores below if you decide the history store is worth versioning.
+data/*.csv
+data/*.csv.gz
+*.csv
+*.csv.gz
+
+# Partial downloads
+*.part
+
+# --- python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# --- editors & OS ---------------------------------------------------------
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# --- secrets --------------------------------------------------------------
+.env
+.env.*
+!.env.example
