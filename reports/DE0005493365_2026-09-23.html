@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DE0005493365 - 2026-09-23 order flow</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface: #fcfcfb; --plane: #f9f9f7;
+  --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7;
+  --buy: #2a78d6; --sell: #e34948; --neutral: #a8a7a0;
+  --border: rgba(11,11,11,0.10);
+  --up: #006300; --down: #d03b3b;
+  --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface: #1a1a19; --plane: #0d0d0d;
+    --ink: #ffffff; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835;
+    --buy: #3987e5; --sell: #e66767; --neutral: #6e6d67;
+    --border: rgba(255,255,255,0.10);
+    --up: #0ca30c; --down: #e66767;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #1a1a19; --plane: #0d0d0d;
+  --ink: #ffffff; --ink2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835;
+  --buy: #3987e5; --sell: #e66767; --neutral: #6e6d67;
+  --border: rgba(255,255,255,0.10);
+  --up: #0ca30c; --down: #e66767;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--plane); color: var(--ink);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wrap { max-width: 1180px; margin: 0 auto; padding: 32px 16px 64px; }
+
+header.page { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start;
+  justify-content: space-between; margin-bottom: 24px; }
+h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+.sub { color: var(--ink2); font-size: 14px; margin: 0; }
+.sub code { background: var(--surface); border: 1px solid var(--border);
+  padding: 1px 6px; border-radius: 5px; font-size: 12px; }
+
+button.theme {
+  background: var(--surface); color: var(--ink2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 13px; cursor: pointer;
+  min-height: 36px;
+}
+button.theme:hover { color: var(--ink); }
+
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+.card-head { display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+h2 { font-size: 17px; margin: 0 0 2px; letter-spacing: -0.005em; }
+.card > p.hint { color: var(--ink2); font-size: 13px; margin: 0 0 16px; max-width: 78ch; }
+.stamp { color: var(--muted); font-size: 12px; }
+
+.tiles { display: grid; gap: 12px; margin-bottom: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.tile { background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 14px 16px; }
+.tile-label { color: var(--muted); font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.06em; margin-bottom: 6px; }
+.tile-value { font-size: 23px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; }
+.tile-note { color: var(--ink2); font-size: 12px; margin-top: 5px; }
+.up { color: var(--up); } .down { color: var(--down); } .neutral { color: var(--ink); }
+.buy-side { color: var(--buy); } .sell-side { color: var(--sell); }
+.conf-high { color: var(--good); } .conf-medium { color: var(--ink); }
+.conf-low { color: var(--serious); } .conf-insufficient { color: var(--critical); }
+
+.chart { width: 100%; }
+#chart-tape { height: 620px; }
+.split { display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+#chart-profile, #chart-tiers { height: 440px; }
+#chart-hist-flow, #chart-hist-price { height: 300px; }
+
+details.tv { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+details.tv summary { cursor: pointer; color: var(--ink2); font-size: 13px;
+  list-style: none; min-height: 24px; display: flex; align-items: center; }
+details.tv summary::-webkit-details-marker { display: none; }
+details.tv summary::before { content: "▸ "; color: var(--muted); margin-right: 6px; }
+details.tv[open] summary::before { content: "▾ "; }
+.scroll { overflow-x: auto; max-height: 420px; overflow-y: auto; margin-top: 10px; }
+
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--border);
+  white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.05em; position: sticky; top: 0; background: var(--surface); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.prose h2 { font-size: 15px; margin: 22px 0 8px; }
+.prose h3 { font-size: 14px; margin: 18px 0 6px; }
+.prose h2:first-child { margin-top: 6px; }
+.prose p, .prose li { color: var(--ink2); font-size: 14px; }
+.prose p { margin: 0 0 10px; max-width: 80ch; }
+.prose ul, .prose ol { margin: 0 0 12px; padding-left: 22px; }
+.prose li { margin-bottom: 4px; max-width: 78ch; }
+.prose strong { color: var(--ink); font-weight: 600; }
+.prose code { background: var(--plane); border: 1px solid var(--border);
+  padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+
+.warn { border-left: 3px solid var(--serious); background: var(--plane);
+  padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0 16px;
+  font-size: 13.5px; color: var(--ink2); }
+.warn strong { color: var(--ink); }
+.disclaimer, .muted-note { color: var(--muted); font-size: 12px; margin: 18px 0 0;
+  max-width: 80ch; line-height: 1.5; }
+
+footer.notes { margin-top: 12px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+footer.notes h2 { font-size: 13px; color: var(--ink2); margin-bottom: 8px; }
+footer.notes ul { padding-left: 20px; margin: 0 0 12px; }
+footer.notes li { margin-bottom: 6px; max-width: 86ch; }
+footer.notes strong { color: var(--ink2); }
+
+@media (max-width: 860px) {
+  .split { grid-template-columns: 1fr; }
+  #chart-tape { height: 680px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="page">
+    <div>
+      <h1>DE0005493365</h1>
+      <p class="sub">2026-09-23 &middot; 05:30-20:59 UTC &middot; 15-minute buckets
+      &middot; <code>Official_Trade_List_2026-09-23.csv</code></p>
+    </div>
+    <button class="theme" id="theme-toggle" type="button">Toggle theme</button>
+  </header>
+
+  <div class="tiles"><div class="tile"><div class="tile-label">Close</div><div class="tile-value down">72.10</div><div class="tile-note">-5.38% on the day</div></div>
+<div class="tile"><div class="tile-label">VWAP</div><div class="tile-value up">71.618</div><div class="tile-note">close +0.67% vs VWAP</div></div>
+<div class="tile"><div class="tile-label">Net flow</div><div class="tile-value buy-side">+EUR 92,679</div><div class="tile-note">buy minus sell notional</div></div>
+<div class="tile"><div class="tile-label">Buy share</div><div class="tile-value buy-side">82.5%</div><div class="tile-note">+27.7pp vs market</div></div>
+<div class="tile"><div class="tile-label">Flow rank</div><div class="tile-value neutral">88th</div><div class="tile-note">pct of 795 liquid names</div></div>
+<div class="tile"><div class="tile-label">Traded</div><div class="tile-value neutral">EUR 146,172</div><div class="tile-note">185 prints / 2,041 shares</div></div>
+<div class="tile"><div class="tile-label">Day range</div><div class="tile-value neutral">69.85 - 76.20</div><div class="tile-note">closed 35% up the range</div></div>
+<div class="tile"><div class="tile-label">Confidence</div><div class="tile-value conf-medium">MEDIUM</div><div class="tile-note">85.2/100 - 61% of session active</div></div></div>
+
+  <section class="card">
+    <div class="card-head"><h2>Intraday tape</h2></div>
+    <p class="hint">Price on top, buy and sell notional per bucket in the middle, and the
+    running total of buy minus sell at the bottom. The bottom panel is the one to read for
+    direction: a line that keeps climbing while price falls is accumulation into weakness;
+    the two agreeing is trend.</p>
+    <div id="chart-tape" class="chart"></div>
+    <details class="tv">
+      <summary>Table view &mdash; flow per bucket</summary>
+      <div class="scroll"><table><thead><tr><th>Time UTC</th><th class='num'>Prints</th><th class='num'>Buy EUR</th><th class='num'>Sell EUR</th><th class='num'>Net</th><th class='num'>Cumulative</th><th class='num'>Close</th><th class='num'>VWAP</th></tr></thead><tbody><tr><td>07:00</td><td class='num'>2</td><td class='num'>1,143</td><td class='num'>2,805</td><td class='num sell-side'>-1,662</td><td class='num'>-1,662</td><td class='num'>75.800</td><td class='num'>75.915</td></tr><tr><td>07:30</td><td class='num'>2</td><td class='num'>529</td><td class='num'>0</td><td class='num buy-side'>+529</td><td class='num'>-1,133</td><td class='num'>75.550</td><td class='num'>75.521</td></tr><tr><td>07:45</td><td class='num'>2</td><td class='num'>603</td><td class='num'>0</td><td class='num buy-side'>+603</td><td class='num'>-530</td><td class='num'>75.350</td><td class='num'>75.375</td></tr><tr><td>08:30</td><td class='num'>6</td><td class='num'>2,397</td><td class='num'>0</td><td class='num buy-side'>+2,397</td><td class='num'>+1,867</td><td class='num'>74.800</td><td class='num'>74.900</td></tr><tr><td>08:45</td><td class='num'>3</td><td class='num'>673</td><td class='num'>746</td><td class='num sell-side'>-73</td><td class='num'>+1,794</td><td class='num'>74.700</td><td class='num'>74.647</td></tr><tr><td>09:15</td><td class='num'>1</td><td class='num'>225</td><td class='num'>0</td><td class='num buy-side'>+225</td><td class='num'>+2,019</td><td class='num'>74.950</td><td class='num'>74.950</td></tr><tr><td>09:30</td><td class='num'>5</td><td class='num'>1,185</td><td class='num'>7,415</td><td class='num sell-side'>-6,230</td><td class='num'>-4,211</td><td class='num'>74.150</td><td class='num'>74.136</td></tr><tr><td>09:45</td><td class='num'>1</td><td class='num'>744</td><td class='num'>0</td><td class='num buy-side'>+744</td><td class='num'>-3,467</td><td class='num'>74.450</td><td class='num'>74.450</td></tr><tr><td>10:00</td><td class='num'>1</td><td class='num'>744</td><td class='num'>0</td><td class='num buy-side'>+744</td><td class='num'>-2,722</td><td class='num'>74.450</td><td class='num'>74.450</td></tr><tr><td>10:15</td><td class='num'>4</td><td class='num'>1,337</td><td class='num'>1,704</td><td class='num sell-side'>-367</td><td class='num'>-3,089</td><td class='num'>74.000</td><td class='num'>74.185</td></tr><tr><td>11:00</td><td class='num'>5</td><td class='num'>1,994</td><td class='num'>0</td><td class='num buy-side'>+1,994</td><td class='num'>-1,096</td><td class='num'>73.750</td><td class='num'>73.839</td></tr><tr><td>11:15</td><td class='num'>3</td><td class='num'>884</td><td class='num'>0</td><td class='num buy-side'>+884</td><td class='num'>-212</td><td class='num'>73.800</td><td class='num'>73.667</td></tr><tr><td>11:30</td><td class='num'>2</td><td class='num'>1,258</td><td class='num'>0</td><td class='num buy-side'>+1,258</td><td class='num'>+1,047</td><td class='num'>74.000</td><td class='num'>74.012</td></tr><tr><td>11:45</td><td class='num'>2</td><td class='num'>740</td><td class='num'>515</td><td class='num buy-side'>+225</td><td class='num'>+1,271</td><td class='num'>73.950</td><td class='num'>73.785</td></tr><tr><td>12:00</td><td class='num'>11</td><td class='num'>3,131</td><td class='num'>3,159</td><td class='num sell-side'>-27</td><td class='num'>+1,244</td><td class='num'>72.450</td><td class='num'>73.140</td></tr><tr><td>12:15</td><td class='num'>4</td><td class='num'>2,530</td><td class='num'>0</td><td class='num buy-side'>+2,530</td><td class='num'>+3,774</td><td class='num'>72.000</td><td class='num'>72.280</td></tr><tr><td>12:30</td><td class='num'>18</td><td class='num'>15,957</td><td class='num'>1,412</td><td class='num buy-side'>+14,545</td><td class='num'>+18,319</td><td class='num'>70.700</td><td class='num'>71.183</td></tr><tr><td>12:45</td><td class='num'>27</td><td class='num'>18,332</td><td class='num'>0</td><td class='num buy-side'>+18,332</td><td class='num'>+36,651</td><td class='num'>69.950</td><td class='num'>70.239</td></tr><tr><td>13:00</td><td class='num'>12</td><td class='num'>8,522</td><td class='num'>0</td><td class='num buy-side'>+8,522</td><td class='num'>+45,173</td><td class='num'>70.150</td><td class='num'>70.432</td></tr><tr><td>13:15</td><td class='num'>6</td><td class='num'>4,592</td><td class='num'>281</td><td class='num buy-side'>+4,312</td><td class='num'>+49,485</td><td class='num'>70.650</td><td class='num'>70.624</td></tr><tr><td>13:30</td><td class='num'>11</td><td class='num'>13,701</td><td class='num'>0</td><td class='num buy-side'>+13,701</td><td class='num'>+63,186</td><td class='num'>70.500</td><td class='num'>70.623</td></tr><tr><td>13:45</td><td class='num'>8</td><td class='num'>11,159</td><td class='num'>282</td><td class='num buy-side'>+10,877</td><td class='num'>+74,063</td><td class='num'>70.900</td><td class='num'>71.059</td></tr><tr><td>14:00</td><td class='num'>4</td><td class='num'>850</td><td class='num'>282</td><td class='num buy-side'>+568</td><td class='num'>+74,631</td><td class='num'>70.500</td><td class='num'>70.741</td></tr><tr><td>14:15</td><td class='num'>12</td><td class='num'>2,185</td><td class='num'>911</td><td class='num buy-side'>+1,275</td><td class='num'>+75,905</td><td class='num'>69.850</td><td class='num'>70.141</td></tr><tr><td>14:30</td><td class='num'>4</td><td class='num'>918</td><td class='num'>2,818</td><td class='num sell-side'>-1,900</td><td class='num'>+74,005</td><td class='num'>70.650</td><td class='num'>70.491</td></tr><tr><td>14:45</td><td class='num'>2</td><td class='num'>989</td><td class='num'>0</td><td class='num buy-side'>+989</td><td class='num'>+74,995</td><td class='num'>70.700</td><td class='num'>70.675</td></tr><tr><td>15:00</td><td class='num'>2</td><td class='num'>643</td><td class='num'>0</td><td class='num buy-side'>+643</td><td class='num'>+75,638</td><td class='num'>71.400</td><td class='num'>71.439</td></tr><tr><td>15:15</td><td class='num'>7</td><td class='num'>5,201</td><td class='num'>0</td><td class='num buy-side'>+5,201</td><td class='num'>+80,839</td><td class='num'>70.800</td><td class='num'>71.245</td></tr><tr><td>15:30</td><td class='num'>2</td><td class='num'>4,988</td><td class='num'>421</td><td class='num buy-side'>+4,567</td><td class='num'>+85,405</td><td class='num'>71.250</td><td class='num'>71.163</td></tr><tr><td>15:45</td><td class='num'>2</td><td class='num'>1,506</td><td class='num'>0</td><td class='num buy-side'>+1,506</td><td class='num'>+86,911</td><td class='num'>71.800</td><td class='num'>71.695</td></tr><tr><td>16:00</td><td class='num'>1</td><td class='num'>287</td><td class='num'>0</td><td class='num buy-side'>+287</td><td class='num'>+87,198</td><td class='num'>71.800</td><td class='num'>71.800</td></tr><tr><td>16:15</td><td class='num'>1</td><td class='num'>286</td><td class='num'>0</td><td class='num buy-side'>+286</td><td class='num'>+87,484</td><td class='num'>71.400</td><td class='num'>71.400</td></tr><tr><td>16:30</td><td class='num'>1</td><td class='num'>1,078</td><td class='num'>0</td><td class='num buy-side'>+1,078</td><td class='num'>+88,561</td><td class='num'>71.850</td><td class='num'>71.850</td></tr><tr><td>16:45</td><td class='num'>3</td><td class='num'>287</td><td class='num'>353</td><td class='num sell-side'>-66</td><td class='num'>+88,495</td><td class='num'>70.650</td><td class='num'>71.061</td></tr><tr><td>18:00</td><td class='num'>2</td><td class='num'>1,508</td><td class='num'>0</td><td class='num buy-side'>+1,508</td><td class='num'>+90,004</td><td class='num'>71.850</td><td class='num'>71.833</td></tr><tr><td>18:30</td><td class='num'>2</td><td class='num'>2,946</td><td class='num'>0</td><td class='num buy-side'>+2,946</td><td class='num'>+92,950</td><td class='num'>71.850</td><td class='num'>71.836</td></tr><tr><td>19:15</td><td class='num'>1</td><td class='num'>0</td><td class='num'>213</td><td class='num sell-side'>-213</td><td class='num'>+92,737</td><td class='num'>70.850</td><td class='num'>70.850</td></tr><tr><td>19:45</td><td class='num'>3</td><td class='num'>1,514</td><td class='num'>1,573</td><td class='num sell-side'>-59</td><td class='num'>+92,679</td><td class='num'>72.100</td><td class='num'>71.788</td></tr></tbody></table></div>
+    </details>
+  </section>
+
+  <div class="split">
+    <section class="card">
+      <div class="card-head"><h2>Volume profile</h2></div>
+      <p class="hint">Buying (right) and selling (left) at each price level. The shaded band
+      is the value area holding 70% of volume; POC is the single busiest price. These are the
+      levels the session actually defended.</p>
+      <div id="chart-profile" class="chart"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Flow by trade size</h2></div>
+      <p class="hint">Whether the larger tickets lean the same way as the small ones. When
+      every tier points one way the flow is broad; when only the smallest tier is buying,
+      it is retail alone.</p>
+      <div id="chart-tiers" class="chart"></div>
+      <details class="tv">
+        <summary>Table view &mdash; size tiers</summary>
+        <div class="scroll"><table><thead><tr><th>Trade size</th><th class='num'>Prints</th><th class='num'>Buy EUR</th><th class='num'>Sell EUR</th><th class='num'>Net</th><th class='num'>Buy share</th></tr></thead><tbody><tr><td>&lt; EUR 500</td><td class='num'>121</td><td class='num'>32,408</td><td class='num'>2,616</td><td class='num buy-side'>+29,793</td><td class='num'>92.5%</td></tr><tr><td>EUR 500-2k</td><td class='num'>47</td><td class='num'>40,961</td><td class='num'>6,292</td><td class='num buy-side'>+34,669</td><td class='num'>86.7%</td></tr><tr><td>EUR 2k-10k</td><td class='num'>17</td><td class='num'>44,197</td><td class='num'>15,980</td><td class='num buy-side'>+28,217</td><td class='num'>73.4%</td></tr></tbody></table></div>
+      </details>
+    </section>
+  </div>
+
+  
+
+  
+    <section class="card analysis">
+      <div class="card-head">
+        <h2>Flow read</h2><span class='stamp'>cached - 2026-09-24T11:56:22+00:00</span>
+      </div>
+      
+      <div class="prose"><h3>What the flow says</h3>
+<p><strong>Confidence: MEDIUM</strong> (score 85.2, coverage 61.3%). There are enough prints for a directional read, but not enough to pin levels precisely. The main finding is that price and flow disagreed. Price fell 5.38% while retail on this venue bought heavily.</p>
+<ul>
+<li><strong>Buy share was 83%, against a market baseline of 54.8% (median 53.4%).</strong> That is 27.7 pp above normal and in the 87.9th percentile of 795 liquid ISINs. Buy prints outnumber sells across this whole venue, so the useful number is the excess over baseline, not the raw 83%.</li>
+<li><strong>Net notional was +€92,679</strong> from 185 trades (160 buys, 19 sells, 6 matched). This venue carried only about 0.05% of market notional, so this is a sample of retail sentiment. It is not the flow that set the price.</li>
+<li><strong>The shape of cumulative net flow matters more than the total.</strong> It moved around zero all morning and hit −€4,211 at 09:30 after a single €7,415 sell at 74.15. It was still only +€1,244 at 12:00. Then it jumped from +€3,774 to +€74,063 between 12:15 and 13:45, while price fell from 72.45 into the 69.95–70.9 area. Almost all of the day&#x27;s buying happened after the drop.</li>
+<li><strong>Late session was flat.</strong> The last 90 minutes had 3 trades, 49% buy share and −€58.7 net. The buying had stopped.</li>
+<li><strong>Sell buying was weakest among the larger tickets.</strong> Buy share falls as ticket size rises: 92.5% under €500 (121 trades), 86.7% at €500–2k, and 73.4% at €2k–10k. The average sell (€1,310) was nearly twice the average buy (€735). Smaller tickets bought, and the sellers were larger.</li>
+</ul>
+<h3>Price and flow agreement</h3>
+<p>Price and flow did not agree. Price opened at the high (76.20), made a low of 69.85 and closed at 72.10. That is −5.4% on the day, with the close at 35% of the range. The heaviest buying landed at the lows. This is classic retail dip-buying. It shows demand for the pullback, not evidence of a recovery, and retail flow of this kind often lags price or runs against it.</p>
+<p>The close finished 0.67% above VWAP (71.62). That is a modest, late positive, and it was built on very few trades.</p>
+<h3>Levels that matter</h3>
+<ul>
+<li><strong>69.85: day low and value-area low.</strong> The 69.98 bucket absorbed €13,164 of buys against €629 of sells. This is where the dip-buyers stepped in.</li>
+<li><strong>70.51: point of control (€21,710 traded).</strong> It is also the one low-price bucket with real selling (€5,076). The next bucket up, 70.78, holds €20,938 of buys, so 70.5–70.8 is the densest cluster of the day.</li>
+<li><strong>71.62: VWAP.</strong> The close sat just above it.</li>
+<li><strong>73.42–74.22: sell cluster.</strong> The 74.22 bucket had €9,119 of sells against €593 of buys, and 73.42 had €3,457 against €588. Supply showed up here. The value-area high of 74.35 sits right on top of it.</li>
+<li><strong>76.20: open and day high.</strong> Only thin prints traded up there.</li>
+</ul>
+<h3>Two scenarios</h3>
+<p><strong>Bullish:</strong> The dip-buying at 70.5–70.8 turns out to be a floor, price holds above VWAP, and it works back into the upper value area toward the 73.4–74.2 sell cluster. <strong>Invalidation: a break below 69.85.</strong> That would mean the day&#x27;s retail demand zone failed.</p>
+<p><strong>Bearish:</strong> The rebound fades, price loses VWAP, and the buyers from 70.5–71.0 are left underwater. Selling from larger tickets resumes. <strong>Invalidation: price reclaims and holds above 74.35.</strong> That would mean the supply that capped the morning has been absorbed.</p>
+<h3>What to watch at the open</h3>
+<ol>
+<li><strong>Open versus VWAP 71.62.</strong> An open and hold above it supports the bullish path. Trading below it early shifts weight to the bearish one.</li>
+<li><strong>Behaviour at 70.5–70.8.</strong> A retest that holds with buying supports the floor idea. A clean slice through toward 69.85 kills it.</li>
+<li><strong>Larger tickets.</strong> If €2k+ prints turn sell-heavy again, as with the 09:30 €7,415 sell, that confirms the bearish case. Large buys above VWAP would argue against it.</li>
+<li><strong>Price direction versus flow.</strong> If this venue keeps showing excess buying while price keeps falling, it is still dip-buying, not confirmation. Check the move on the primary venue, which sets the price.</li>
+</ol></div>
+      <p class="disclaimer">Generated by Claude from the computed statistics on this page.
+      It is a description of what this session's order flow shows, not financial advice,
+      a price forecast, or a recommendation to trade.</p>
+    </section>
+    
+
+  <section class="card">
+    <div class="card-head"><h2>Largest prints</h2></div>
+    <p class="hint">The biggest tickets of the session by notional.</p>
+    <div class="scroll"><table><thead><tr><th>Time UTC</th><th>Side</th><th class='num'>Qty</th><th class='num'>Price</th><th class='num'>Notional EUR</th></tr></thead><tbody><tr><td>09:30:00</td><td class='sell-side'>Sell</td><td class='num'>100</td><td class='num'>74.150</td><td class='num'>7,415</td></tr><tr><td>13:53:25</td><td class='buy-side'>Buy</td><td class='num'>100</td><td class='num'>71.050</td><td class='num'>7,105</td></tr><tr><td>15:36:48</td><td class='buy-side'>Buy</td><td class='num'>70</td><td class='num'>71.250</td><td class='num'>4,988</td></tr><tr><td>13:41:31</td><td class='buy-side'>Buy</td><td class='num'>70</td><td class='num'>70.400</td><td class='num'>4,928</td></tr><tr><td>13:30:30</td><td class='buy-side'>Buy</td><td class='num'>50</td><td class='num'>70.750</td><td class='num'>3,538</td></tr><tr><td>13:29:58</td><td class='buy-side'>Buy</td><td class='num'>42</td><td class='num'>70.650</td><td class='num'>2,967</td></tr><tr><td>18:43:28</td><td class='buy-side'>Buy</td><td class='num'>41</td><td class='num'>71.850</td><td class='num'>2,946</td></tr><tr><td>12:57:04</td><td class='buy-side'>Buy</td><td class='num'>42</td><td class='num'>70.100</td><td class='num'>2,944</td></tr><tr><td>12:06:09</td><td class='sell-side'>Sell</td><td class='num'>40</td><td class='num'>73.550</td><td class='num'>2,942</td></tr><tr><td>13:11:59</td><td class='buy-side'>Buy</td><td class='num'>40</td><td class='num'>70.500</td><td class='num'>2,820</td></tr><tr><td>14:42:29</td><td class='sell-side'>Sell</td><td class='num'>40</td><td class='num'>70.450</td><td class='num'>2,818</td></tr><tr><td>07:01:51</td><td class='sell-side'>Sell</td><td class='num'>37</td><td class='num'>75.800</td><td class='num'>2,805</td></tr><tr><td>15:18:04</td><td class='buy-side'>Buy</td><td class='num'>35</td><td class='num'>71.350</td><td class='num'>2,497</td></tr><tr><td>12:31:37</td><td class='buy-side'>Buy</td><td class='num'>35</td><td class='num'>70.650</td><td class='num'>2,473</td></tr><tr><td>12:58:00</td><td class='buy-side'>Buy</td><td class='num'>35</td><td class='num'>70.000</td><td class='num'>2,450</td></tr></tbody></table></div>
+  </section>
+
+  <footer class="notes">
+    <h2>How to read this, and what it cannot tell you</h2>
+    <ul>
+      <li><strong>This venue does not set the price.</strong> These are prints from one
+      retail exchange (HAND (185)). The primary listing venue carries far more volume, so
+      what you see here is a sample of retail sentiment, not the flow that moves the price.</li>
+      <li><strong>Buy share is only meaningful against the baseline.</strong> Across every
+      instrument on this venue today, 54.8% of directional notional was buy-side.
+      A stock at 70% buy is below average, not bullish. The tiles compare against that number.</li>
+      <li><strong>Retail flow is often contrarian.</strong> Heavy buying into a falling price
+      is dip-buying. It is a sentiment reading, not evidence the price will recover.</li>
+      <li><strong>Matched prints were deduplicated.</strong> Crossed trades are reported from
+      both sides; 1,831 double prints were collapsed so volume is not counted twice.</li>
+      <li><strong>One session is not a baseline.</strong> Flow becomes predictive only when
+      ranked against an instrument's own history. Keep adding daily files to
+      <code>data/</code> and the across-sessions panel fills in.</li>
+      <li><strong>No bid/ask or order book depth</strong> is in this data, so nothing here
+      measures spread, liquidity, or resting interest.</li>
+    </ul>
+  </footer>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>window.__TV__ = {"isin": "DE0005493365", "vwap": 71.61776090151886, "showMarkers": true, "trades": [{"time": "2026-09-23T07:00:21", "price": 76.2, "qty": 15.0, "side": "B", "notional": 1143.0}, {"time": "2026-09-23T07:01:51", "price": 75.8, "qty": 37.0, "side": "S", "notional": 2804.6}, {"time": "2026-09-23T07:38:41", "price": 75.5, "qty": 4.0, "side": "B", "notional": 302.0}, {"time": "2026-09-23T07:43:25", "price": 75.55, "qty": 3.0, "side": "B", "notional": 226.65}, {"time": "2026-09-23T07:58:37", "price": 75.4, "qty": 4.0, "side": "B", "notional": 301.6}, {"time": "2026-09-23T07:58:40", "price": 75.35, "qty": 4.0, "side": "B", "notional": 301.4}, {"time": "2026-09-23T08:36:57", "price": 75.0, "qty": 4.0, "side": "B", "notional": 300.0}, {"time": "2026-09-23T08:36:57", "price": 75.0, "qty": 5.0, "side": "B", "notional": 375.0}, {"time": "2026-09-23T08:36:57", "price": 75.0, "qty": 5.0, "side": "B", "notional": 375.0}, {"time": "2026-09-23T08:39:34", "price": 74.9, "qty": 4.0, "side": "B", "notional": 299.6}, {"time": "2026-09-23T08:42:34", "price": 74.8, "qty": 10.0, "side": "B", "notional": 748.0}, {"time": "2026-09-23T08:44:29", "price": 74.8, "qty": 4.0, "side": "B", "notional": 299.2}, {"time": "2026-09-23T08:49:51", "price": 74.8, "qty": 5.0, "side": "B", "notional": 374.0}, {"time": "2026-09-23T08:53:35", "price": 74.55, "qty": 10.0, "side": "S", "notional": 745.5}, {"time": "2026-09-23T08:58:20", "price": 74.7, "qty": 4.0, "side": "B", "notional": 298.8}, {"time": "2026-09-23T09:24:05", "price": 74.95, "qty": 3.0, "side": "B", "notional": 224.85}, {"time": "2026-09-23T09:30:00", "price": 74.15, "qty": 100.0, "side": "S", "notional": 7415.0}, {"time": "2026-09-23T09:34:35", "price": 74.1, "qty": 4.0, "side": "B", "notional": 296.4}, {"time": "2026-09-23T09:34:43", "price": 74.0, "qty": 4.0, "side": "B", "notional": 296.0}, {"time": "2026-09-23T09:34:46", "price": 73.95, "qty": 4.0, "side": "B", "notional": 295.8}, {"time": "2026-09-23T09:34:58", "price": 74.15, "qty": 4.0, "side": "B", "notional": 296.6}, {"time": "2026-09-23T09:58:37", "price": 74.45, "qty": 10.0, "side": "B", "notional": 744.5}, {"time": "2026-09-23T10:05:01", "price": 74.45, "qty": 10.0, "side": "B", "notional": 744.5}, {"time": "2026-09-23T10:19:53", "price": 74.1, "qty": 23.0, "side": "S", "notional": 1704.3}, {"time": "2026-09-23T10:23:20", "price": 74.45, "qty": 4.0, "side": "B", "notional": 297.8}, {"time": "2026-09-23T10:27:42", "price": 74.35, "qty": 10.0, "side": "B", "notional": 743.5}, {"time": "2026-09-23T10:27:44", "price": 74.0, "qty": 4.0, "side": "B", "notional": 296.0}, {"time": "2026-09-23T11:02:05", "price": 74.0, "qty": 4.0, "side": "B", "notional": 296.0}, {"time": "2026-09-23T11:03:17", "price": 74.05, "qty": 4.0, "side": "B", "notional": 296.2}, {"time": "2026-09-23T11:04:55", "price": 73.8, "qty": 4.0, "side": "B", "notional": 295.2}, {"time": "2026-09-23T11:10:12", "price": 73.75, "qty": 5.0, "side": "B", "notional": 368.75}, {"time": "2026-09-23T11:12:29", "price": 73.75, "qty": 10.0, "side": "B", "notional": 737.5}, {"time": "2026-09-23T11:24:56", "price": 73.6, "qty": 4.0, "side": "B", "notional": 294.4}, {"time": "2026-09-23T11:24:57", "price": 73.6, "qty": 4.0, "side": "B", "notional": 294.4}, {"time": "2026-09-23T11:25:31", "price": 73.8, "qty": 4.0, "side": "B", "notional": 295.2}, {"time": "2026-09-23T11:42:00", "price": 74.05, "qty": 4.0, "side": "B", "notional": 296.2}, {"time": "2026-09-23T11:42:13", "price": 74.0, "qty": 13.0, "side": "B", "notional": 962.0}, {"time": "2026-09-23T11:49:17", "price": 73.55, "qty": 7.0, "side": "S", "notional": 514.85}, {"time": "2026-09-23T11:55:09", "price": 73.95, "qty": 10.0, "side": "B", "notional": 739.5}, {"time": "2026-09-23T12:06:09", "price": 73.55, "qty": 40.0, "side": "S", "notional": 2942.0}, {"time": "2026-09-23T12:07:19", "price": 73.5, "qty": 4.0, "side": "B", "notional": 294.0}, {"time": "2026-09-23T12:10:04", "price": 73.4, "qty": 4.0, "side": "B", "notional": 293.6}, {"time": "2026-09-23T12:11:50", "price": 73.15, "qty": 4.0, "side": "B", "notional": 292.6}, {"time": "2026-09-23T12:11:59", "price": 73.1, "qty": 4.0, "side": "B", "notional": 292.4}, {"time": "2026-09-23T12:12:10", "price": 73.0, "qty": 4.0, "side": "B", "notional": 292.0}, {"time": "2026-09-23T12:13:48", "price": 72.2, "qty": 3.0, "side": "S", "notional": 216.6}, {"time": "2026-09-23T12:13:50", "price": 72.5, "qty": 2.0, "side": "B", "notional": 145.0}, {"time": "2026-09-23T12:13:50", "price": 72.5, "qty": 4.0, "side": "B", "notional": 290.0}, {"time": "2026-09-23T12:13:50", "price": 72.5, "qty": 4.0, "side": "B", "notional": 290.0}, {"time": "2026-09-23T12:14:48", "price": 72.45, "qty": 13.0, "side": "B", "notional": 941.85}, {"time": "2026-09-23T12:19:31", "price": 72.9, "qty": 10.0, "side": "B", "notional": 729.0}, {"time": "2026-09-23T12:29:56", "price": 72.2, "qty": 4.0, "side": "B", "notional": 288.8}, {"time": "2026-09-23T12:29:59", "price": 72.0, "qty": 20.0, "side": "B", "notional": 1440.0}, {"time": "2026-09-23T12:29:59", "price": 72.0, "qty": 1.0, "side": "B", "notional": 72.0}, {"time": "2026-09-23T12:30:23", "price": 72.0, "qty": 6.0, "side": "B", "notional": 432.0}, {"time": "2026-09-23T12:30:41", "price": 71.5, "qty": 4.0, "side": "B", "notional": 286.0}, {"time": "2026-09-23T12:30:50", "price": 71.1, "qty": 4.0, "side": "B", "notional": 284.4}, {"time": "2026-09-23T12:31:01", "price": 71.1, "qty": 21.0, "side": "B", "notional": 1493.1}, {"time": "2026-09-23T12:31:37", "price": 70.65, "qty": 35.0, "side": "B", "notional": 2472.75}, {"time": "2026-09-23T12:34:00", "price": 70.55, "qty": 4.0, "side": "B", "notional": 282.2}, {"time": "2026-09-23T12:34:00", "price": 70.55, "qty": 20.0, "side": "B", "notional": 1411.0}, {"time": "2026-09-23T12:35:34", "price": 71.8, "qty": 4.0, "side": "B", "notional": 287.2}, {"time": "2026-09-23T12:37:36", "price": 71.8, "qty": 34.0, "side": "B", "notional": 2441.2}, {"time": "2026-09-23T12:39:38", "price": 71.65, "qty": 10.0, "side": "B", "notional": 716.5}, {"time": "2026-09-23T12:42:01", "price": 71.8, "qty": 20.0, "side": "B", "notional": 1436.0}, {"time": "2026-09-23T12:42:04", "price": 71.5, "qty": 15.0, "side": "B", "notional": 1072.5}, {"time": "2026-09-23T12:42:04", "price": 71.5, "qty": 20.0, "side": "B", "notional": 1430.0}, {"time": "2026-09-23T12:42:49", "price": 70.9, "qty": 4.0, "side": "B", "notional": 283.6}, {"time": "2026-09-23T12:43:17", "price": 70.6, "qty": 20.0, "side": "S", "notional": 1412.0}, {"time": "2026-09-23T12:43:19", "price": 70.85, "qty": 14.0, "side": "B", "notional": 991.9}, {"time": "2026-09-23T12:44:10", "price": 70.7, "qty": 5.0, "side": "B", "notional": 353.5}, {"time": "2026-09-23T12:44:31", "price": 70.7, "qty": 4.0, "side": "B", "notional": 282.8}, {"time": "2026-09-23T12:48:13", "price": 71.05, "qty": 4.0, "side": "B", "notional": 284.2}, {"time": "2026-09-23T12:48:34", "price": 71.0, "qty": 15.0, "side": "B", "notional": 1065.0}, {"time": "2026-09-23T12:48:55", "price": 71.0, "qty": 25.0, "side": "B", "notional": 1775.0}, {"time": "2026-09-23T12:50:25", "price": 70.5, "qty": 4.0, "side": "B", "notional": 282.0}, {"time": "2026-09-23T12:50:25", "price": 70.5, "qty": 4.0, "side": "B", "notional": 282.0}, {"time": "2026-09-23T12:51:01", "price": 70.55, "qty": 7.0, "side": "B", "notional": 493.85}, {"time": "2026-09-23T12:51:39", "price": 70.4, "qty": 4.0, "side": "B", "notional": 281.6}, {"time": "2026-09-23T12:51:57", "price": 70.2, "qty": 4.0, "side": "B", "notional": 280.8}, {"time": "2026-09-23T12:52:03", "price": 70.25, "qty": 4.0, "side": "B", "notional": 281.0}, {"time": "2026-09-23T12:52:40", "price": 70.45, "qty": 3.0, "side": "B", "notional": 211.35}, {"time": "2026-09-23T12:56:36", "price": 70.2, "qty": 4.0, "side": "B", "notional": 280.8}, {"time": "2026-09-23T12:56:36", "price": 70.2, "qty": 4.0, "side": "B", "notional": 280.8}, {"time": "2026-09-23T12:57:00", "price": 70.1, "qty": 4.0, "side": "B", "notional": 280.4}, {"time": "2026-09-23T12:57:00", "price": 70.1, "qty": 6.0, "side": "B", "notional": 420.6}, {"time": "2026-09-23T12:57:04", "price": 70.1, "qty": 42.0, "side": "B", "notional": 2944.2}, {"time": "2026-09-23T12:57:26", "price": 70.1, "qty": 7.0, "side": "B", "notional": 490.7}, {"time": "2026-09-23T12:57:36", "price": 70.0, "qty": 4.0, "side": "B", "notional": 280.0}, {"time": "2026-09-23T12:57:36", "price": 70.0, "qty": 10.0, "side": "B", "notional": 700.0}, {"time": "2026-09-23T12:57:36", "price": 70.0, "qty": 5.0, "side": "B", "notional": 350.0}, {"time": "2026-09-23T12:57:36", "price": 70.0, "qty": 30.0, "side": "B", "notional": 2100.0}, {"time": "2026-09-23T12:57:36", "price": 70.0, "qty": 4.0, "side": "B", "notional": 280.0}, {"time": "2026-09-23T12:57:36", "price": 70.0, "qty": 4.0, "side": "B", "notional": 280.0}, {"time": "2026-09-23T12:57:36", "price": 70.0, "qty": 5.0, "side": "B", "notional": 350.0}, {"time": "2026-09-23T12:57:40", "price": 69.85, "qty": 5.0, "side": "B", "notional": 349.25}, {"time": "2026-09-23T12:57:52", "price": 69.85, "qty": 4.0, "side": "B", "notional": 279.4}, {"time": "2026-09-23T12:58:00", "price": 70.0, "qty": 35.0, "side": "B", "notional": 2450.0}, {"time": "2026-09-23T12:58:23", "price": 69.95, "qty": 14.0, "side": "B", "notional": 979.3}, {"time": "2026-09-23T13:00:39", "price": 69.95, "qty": 4.0, "side": "B", "notional": 279.8}, {"time": "2026-09-23T13:02:30", "price": 70.25, "qty": 4.0, "side": "B", "notional": 281.0}, {"time": "2026-09-23T13:02:37", "price": 70.25, "qty": 5.0, "side": "B", "notional": 351.25}, {"time": "2026-09-23T13:06:29", "price": 70.65, "qty": 10.0, "side": "B", "notional": 706.5}, {"time": "2026-09-23T13:08:20", "price": 70.6, "qty": 4.0, "side": "B", "notional": 282.4}, {"time": "2026-09-23T13:09:25", "price": 70.6, "qty": 4.0, "side": "B", "notional": 282.4}, {"time": "2026-09-23T13:09:28", "price": 70.6, "qty": 11.0, "side": "B", "notional": 776.6}, {"time": "2026-09-23T13:10:10", "price": 70.5, "qty": 4.0, "side": "B", "notional": 282.0}, {"time": "2026-09-23T13:10:13", "price": 70.45, "qty": 4.0, "side": "B", "notional": 281.8}, {"time": "2026-09-23T13:11:59", "price": 70.5, "qty": 40.0, "side": "B", "notional": 2820.0}, {"time": "2026-09-23T13:12:09", "price": 70.5, "qty": 11.0, "side": "B", "notional": 775.5}, {"time": "2026-09-23T13:14:07", "price": 70.15, "qty": 20.0, "side": "B", "notional": 1403.0}, {"time": "2026-09-23T13:17:18", "price": 70.45, "qty": 4.0, "side": "B", "notional": 281.8}, {"time": "2026-09-23T13:21:58", "price": 70.45, "qty": 5.0, "side": "B", "notional": 352.25}, {"time": "2026-09-23T13:22:06", "price": 70.15, "qty": 4.0, "side": "S", "notional": 280.6}, {"time": "2026-09-23T13:25:59", "price": 70.9, "qty": 4.0, "side": "B", "notional": 283.6}, {"time": "2026-09-23T13:29:40", "price": 70.75, "qty": 10.0, "side": "B", "notional": 707.5}, {"time": "2026-09-23T13:29:58", "price": 70.65, "qty": 42.0, "side": "B", "notional": 2967.3}, {"time": "2026-09-23T13:30:30", "price": 70.75, "qty": 50.0, "side": "B", "notional": 3537.5}, {"time": "2026-09-23T13:32:20", "price": 70.65, "qty": 4.0, "side": "B", "notional": 282.6}, {"time": "2026-09-23T13:34:07", "price": 70.5, "qty": 5.0, "side": "B", "notional": 352.5}, {"time": "2026-09-23T13:35:05", "price": 70.5, "qty": 4.0, "side": "B", "notional": 282.0}, {"time": "2026-09-23T13:35:15", "price": 70.7, "qty": 10.0, "side": "B", "notional": 707.0}, {"time": "2026-09-23T13:37:00", "price": 70.8, "qty": 14.0, "side": "B", "notional": 991.2}, {"time": "2026-09-23T13:38:15", "price": 70.85, "qty": 3.0, "side": "B", "notional": 212.55}, {"time": "2026-09-23T13:38:30", "price": 70.85, "qty": 20.0, "side": "B", "notional": 1417.0}, {"time": "2026-09-23T13:38:52", "price": 70.85, "qty": 10.0, "side": "B", "notional": 708.5}, {"time": "2026-09-23T13:41:31", "price": 70.4, "qty": 70.0, "side": "B", "notional": 4928.0}, {"time": "2026-09-23T13:43:13", "price": 70.5, "qty": 4.0, "side": "B", "notional": 282.0}, {"time": "2026-09-23T13:46:20", "price": 70.45, "qty": 5.0, "side": "B", "notional": 352.25}, {"time": "2026-09-23T13:49:40", "price": 71.1, "qty": 4.0, "side": "B", "notional": 284.4}, {"time": "2026-09-23T13:50:28", "price": 71.1, "qty": 20.0, "side": "B", "notional": 1422.0}, {"time": "2026-09-23T13:50:50", "price": 71.35, "qty": 20.0, "side": "B", "notional": 1427.0}, {"time": "2026-09-23T13:53:25", "price": 71.05, "qty": 100.0, "side": "B", "notional": 7105.0}, {"time": "2026-09-23T13:54:38", "price": 71.1, "qty": 4.0, "side": "B", "notional": 284.4}, {"time": "2026-09-23T13:58:50", "price": 70.45, "qty": 4.0, "side": "S", "notional": 281.8}, {"time": "2026-09-23T13:59:40", "price": 70.9, "qty": 4.0, "side": "B", "notional": 283.6}, {"time": "2026-09-23T14:03:05", "price": 70.8, "qty": 3.0, "side": "B", "notional": 212.4}, {"time": "2026-09-23T14:04:52", "price": 70.8, "qty": 4.0, "side": "B", "notional": 283.2}, {"time": "2026-09-23T14:07:14", "price": 70.85, "qty": 5.0, "side": "B", "notional": 354.25}, {"time": "2026-09-23T14:11:19", "price": 70.5, "qty": 4.0, "side": "S", "notional": 282.0}, {"time": "2026-09-23T14:15:37", "price": 70.75, "qty": 4.0, "side": "B", "notional": 283.0}, {"time": "2026-09-23T14:18:16", "price": 70.5, "qty": 4.0, "side": "S", "notional": 282.0}, {"time": "2026-09-23T14:18:51", "price": 70.65, "qty": 4.0, "side": "B", "notional": 282.6}, {"time": "2026-09-23T14:19:07", "price": 70.65, "qty": 6.0, "side": "B", "notional": 423.9}, {"time": "2026-09-23T14:23:31", "price": 70.55, "qty": 6.0, "side": "B", "notional": 423.3}, {"time": "2026-09-23T14:26:27", "price": 70.35, "qty": 6.0, "side": "B", "notional": 422.1}, {"time": "2026-09-23T14:27:07", "price": 70.1, "qty": 5.0, "side": "B", "notional": 350.5}, {"time": "2026-09-23T14:27:40", "price": 69.9, "qty": 7.0, "side": "M", "notional": 489.3}, {"time": "2026-09-23T14:27:40", "price": 69.9, "qty": 4.0, "side": "M", "notional": 279.6}, {"time": "2026-09-23T14:27:40", "price": 69.9, "qty": 4.0, "side": "M", "notional": 279.6}, {"time": "2026-09-23T14:27:40", "price": 69.9, "qty": 26.0, "side": "M", "notional": 1817.4}, {"time": "2026-09-23T14:27:40", "price": 69.85, "qty": 9.0, "side": "S", "notional": 628.65}, {"time": "2026-09-23T14:34:16", "price": 70.6, "qty": 4.0, "side": "B", "notional": 282.4}, {"time": "2026-09-23T14:38:28", "price": 70.6, "qty": 5.0, "side": "B", "notional": 353.0}, {"time": "2026-09-23T14:42:29", "price": 70.45, "qty": 40.0, "side": "S", "notional": 2818.0}, {"time": "2026-09-23T14:43:23", "price": 70.65, "qty": 4.0, "side": "B", "notional": 282.6}, {"time": "2026-09-23T14:48:33", "price": 70.65, "qty": 7.0, "side": "B", "notional": 494.55}, {"time": "2026-09-23T14:49:19", "price": 70.7, "qty": 7.0, "side": "B", "notional": 494.9}, {"time": "2026-09-23T15:02:36", "price": 71.45, "qty": 7.0, "side": "B", "notional": 500.15}, {"time": "2026-09-23T15:12:26", "price": 71.4, "qty": 2.0, "side": "B", "notional": 142.8}, {"time": "2026-09-23T15:16:44", "price": 71.3, "qty": 4.0, "side": "B", "notional": 285.2}, {"time": "2026-09-23T15:16:57", "price": 71.3, "qty": 20.0, "side": "B", "notional": 1426.0}, {"time": "2026-09-23T15:18:04", "price": 71.35, "qty": 35.0, "side": "B", "notional": 2497.25}, {"time": "2026-09-23T15:20:23", "price": 71.05, "qty": 4.0, "side": "B", "notional": 284.2}, {"time": "2026-09-23T15:21:05", "price": 71.05, "qty": 1.0, "side": "B", "notional": 71.05}, {"time": "2026-09-23T15:25:54", "price": 70.8, "qty": 5.0, "side": "B", "notional": 354.0}, {"time": "2026-09-23T15:29:31", "price": 70.8, "qty": 4.0, "side": "B", "notional": 283.2}, {"time": "2026-09-23T15:35:22", "price": 70.15, "qty": 6.0, "side": "S", "notional": 420.9}, {"time": "2026-09-23T15:36:48", "price": 71.25, "qty": 70.0, "side": "B", "notional": 4987.5}, {"time": "2026-09-23T15:50:22", "price": 71.25, "qty": 4.0, "side": "B", "notional": 285.0}, {"time": "2026-09-23T15:59:57", "price": 71.8, "qty": 17.0, "side": "B", "notional": 1220.6}, {"time": "2026-09-23T16:01:58", "price": 71.8, "qty": 4.0, "side": "B", "notional": 287.2}, {"time": "2026-09-23T16:22:45", "price": 71.4, "qty": 4.0, "side": "B", "notional": 285.6}, {"time": "2026-09-23T16:39:52", "price": 71.85, "qty": 15.0, "side": "B", "notional": 1077.75}, {"time": "2026-09-23T16:55:50", "price": 71.85, "qty": 4.0, "side": "B", "notional": 287.4}, {"time": "2026-09-23T16:58:30", "price": 70.95, "qty": 10.0, "side": "M", "notional": 709.5}, {"time": "2026-09-23T16:58:30", "price": 70.65, "qty": 5.0, "side": "S", "notional": 353.25}, {"time": "2026-09-23T18:11:22", "price": 71.5, "qty": 1.0, "side": "B", "notional": 71.5}, {"time": "2026-09-23T18:14:03", "price": 71.85, "qty": 20.0, "side": "B", "notional": 1437.0}, {"time": "2026-09-23T18:43:28", "price": 71.55, "qty": 2.0, "side": "M", "notional": 143.1}, {"time": "2026-09-23T18:43:28", "price": 71.85, "qty": 41.0, "side": "B", "notional": 2945.85}, {"time": "2026-09-23T19:18:13", "price": 70.85, "qty": 3.0, "side": "S", "notional": 212.55}, {"time": "2026-09-23T19:55:13", "price": 71.45, "qty": 4.0, "side": "S", "notional": 285.8}, {"time": "2026-09-23T19:56:03", "price": 71.5, "qty": 18.0, "side": "S", "notional": 1287.0}, {"time": "2026-09-23T19:56:54", "price": 72.1, "qty": 21.0, "side": "B", "notional": 1514.1}], "buckets": [{"time": "2026-09-23T05:30:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 0.0}, {"time": "2026-09-23T05:45:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 0.0}, {"time": "2026-09-23T06:00:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 0.0}, {"time": "2026-09-23T06:15:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 0.0}, {"time": "2026-09-23T06:30:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 0.0}, {"time": "2026-09-23T06:45:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 0.0}, {"time": "2026-09-23T07:00:00", "n": 2, "buy": 1143.0, "sell": 2804.6, "net": -1661.6, "cum": -1661.6}, {"time": "2026-09-23T07:15:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": -1661.6}, {"time": "2026-09-23T07:30:00", "n": 2, "buy": 528.65, "sell": 0.0, "net": 528.65, "cum": -1132.95}, {"time": "2026-09-23T07:45:00", "n": 2, "buy": 603.0, "sell": 0.0, "net": 603.0, "cum": -529.95}, {"time": "2026-09-23T08:00:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": -529.95}, {"time": "2026-09-23T08:15:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": -529.95}, {"time": "2026-09-23T08:30:00", "n": 6, "buy": 2396.8, "sell": 0.0, "net": 2396.8, "cum": 1866.85}, {"time": "2026-09-23T08:45:00", "n": 3, "buy": 672.8, "sell": 745.5, "net": -72.7, "cum": 1794.15}, {"time": "2026-09-23T09:00:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 1794.15}, {"time": "2026-09-23T09:15:00", "n": 1, "buy": 224.85, "sell": 0.0, "net": 224.85, "cum": 2019.0}, {"time": "2026-09-23T09:30:00", "n": 5, "buy": 1184.8, "sell": 7415.0, "net": -6230.2, "cum": -4211.2}, {"time": "2026-09-23T09:45:00", "n": 1, "buy": 744.5, "sell": 0.0, "net": 744.5, "cum": -3466.7}, {"time": "2026-09-23T10:00:00", "n": 1, "buy": 744.5, "sell": 0.0, "net": 744.5, "cum": -2722.2}, {"time": "2026-09-23T10:15:00", "n": 4, "buy": 1337.3, "sell": 1704.3, "net": -367.0, "cum": -3089.2}, {"time": "2026-09-23T10:30:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": -3089.2}, {"time": "2026-09-23T10:45:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": -3089.2}, {"time": "2026-09-23T11:00:00", "n": 5, "buy": 1993.65, "sell": 0.0, "net": 1993.65, "cum": -1095.55}, {"time": "2026-09-23T11:15:00", "n": 3, "buy": 884.0, "sell": 0.0, "net": 884.0, "cum": -211.55}, {"time": "2026-09-23T11:30:00", "n": 2, "buy": 1258.2, "sell": 0.0, "net": 1258.2, "cum": 1046.65}, {"time": "2026-09-23T11:45:00", "n": 2, "buy": 739.5, "sell": 514.85, "net": 224.65, "cum": 1271.3}, {"time": "2026-09-23T12:00:00", "n": 11, "buy": 3131.45, "sell": 3158.6, "net": -27.15, "cum": 1244.15}, {"time": "2026-09-23T12:15:00", "n": 4, "buy": 2529.8, "sell": 0.0, "net": 2529.8, "cum": 3773.95}, {"time": "2026-09-23T12:30:00", "n": 18, "buy": 15956.65, "sell": 1412.0, "net": 14544.65, "cum": 18318.6}, {"time": "2026-09-23T12:45:00", "n": 27, "buy": 18332.25, "sell": 0.0, "net": 18332.25, "cum": 36650.85}, {"time": "2026-09-23T13:00:00", "n": 12, "buy": 8522.25, "sell": 0.0, "net": 8522.25, "cum": 45173.1}, {"time": "2026-09-23T13:15:00", "n": 6, "buy": 4592.45, "sell": 280.6, "net": 4311.85, "cum": 49484.95}, {"time": "2026-09-23T13:30:00", "n": 11, "buy": 13700.85, "sell": 0.0, "net": 13700.85, "cum": 63185.8}, {"time": "2026-09-23T13:45:00", "n": 8, "buy": 11158.65, "sell": 281.8, "net": 10876.85, "cum": 74062.65}, {"time": "2026-09-23T14:00:00", "n": 4, "buy": 849.85, "sell": 282.0, "net": 567.85, "cum": 74630.5}, {"time": "2026-09-23T14:15:00", "n": 12, "buy": 2185.4, "sell": 910.65, "net": 1274.75, "cum": 75905.25}, {"time": "2026-09-23T14:30:00", "n": 4, "buy": 918.0, "sell": 2818.0, "net": -1900.0, "cum": 74005.25}, {"time": "2026-09-23T14:45:00", "n": 2, "buy": 989.45, "sell": 0.0, "net": 989.45, "cum": 74994.7}, {"time": "2026-09-23T15:00:00", "n": 2, "buy": 642.95, "sell": 0.0, "net": 642.95, "cum": 75637.65}, {"time": "2026-09-23T15:15:00", "n": 7, "buy": 5200.9, "sell": 0.0, "net": 5200.9, "cum": 80838.55}, {"time": "2026-09-23T15:30:00", "n": 2, "buy": 4987.5, "sell": 420.9, "net": 4566.6, "cum": 85405.15}, {"time": "2026-09-23T15:45:00", "n": 2, "buy": 1505.6, "sell": 0.0, "net": 1505.6, "cum": 86910.75}, {"time": "2026-09-23T16:00:00", "n": 1, "buy": 287.2, "sell": 0.0, "net": 287.2, "cum": 87197.95}, {"time": "2026-09-23T16:15:00", "n": 1, "buy": 285.6, "sell": 0.0, "net": 285.6, "cum": 87483.55}, {"time": "2026-09-23T16:30:00", "n": 1, "buy": 1077.75, "sell": 0.0, "net": 1077.75, "cum": 88561.3}, {"time": "2026-09-23T16:45:00", "n": 3, "buy": 287.4, "sell": 353.25, "net": -65.85, "cum": 88495.45}, {"time": "2026-09-23T17:00:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 88495.45}, {"time": "2026-09-23T17:15:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 88495.45}, {"time": "2026-09-23T17:30:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 88495.45}, {"time": "2026-09-23T17:45:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 88495.45}, {"time": "2026-09-23T18:00:00", "n": 2, "buy": 1508.5, "sell": 0.0, "net": 1508.5, "cum": 90003.95}, {"time": "2026-09-23T18:15:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 90003.95}, {"time": "2026-09-23T18:30:00", "n": 2, "buy": 2945.85, "sell": 0.0, "net": 2945.85, "cum": 92949.8}, {"time": "2026-09-23T18:45:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 92949.8}, {"time": "2026-09-23T19:00:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 92949.8}, {"time": "2026-09-23T19:15:00", "n": 1, "buy": 0.0, "sell": 212.55, "net": -212.55, "cum": 92737.25}, {"time": "2026-09-23T19:30:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 92737.25}, {"time": "2026-09-23T19:45:00", "n": 3, "buy": 1514.1, "sell": 1572.8, "net": -58.7, "cum": 92678.55}, {"time": "2026-09-23T20:00:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 92678.55}, {"time": "2026-09-23T20:15:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 92678.55}, {"time": "2026-09-23T20:30:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 92678.55}, {"time": "2026-09-23T20:45:00", "n": 0, "buy": 0.0, "sell": 0.0, "net": 0.0, "cum": 92678.55}], "profile": {"levels": [{"mid": 69.9823, "buy": 13164.15, "sell": 628.65, "notional": 16658.7}, {"mid": 70.2469, "buy": 3580.75, "sell": 701.5, "notional": 4282.25}, {"mid": 70.5115, "buy": 16634.2, "sell": 5075.8, "notional": 21710.0}, {"mid": 70.776, "buy": 20938.0, "sell": 565.8, "notional": 21503.8}, {"mid": 71.0406, "buy": 14352.75, "sell": 0.0, "notional": 15062.25}, {"mid": 71.3052, "buy": 11336.35, "sell": 0.0, "notional": 11336.35}, {"mid": 71.5698, "buy": 4076.65, "sell": 1572.8, "notional": 5792.55}, {"mid": 71.8344, "buy": 11420.2, "sell": 0.0, "notional": 11420.2}, {"mid": 72.099, "buy": 3746.9, "sell": 216.6, "notional": 3963.5}, {"mid": 72.3635, "buy": 941.85, "sell": 0.0, "notional": 941.85}, {"mid": 72.6281, "buy": 725.0, "sell": 0.0, "notional": 725.0}, {"mid": 72.8927, "buy": 1021.0, "sell": 0.0, "notional": 1021.0}, {"mid": 73.1573, "buy": 585.0, "sell": 0.0, "notional": 585.0}, {"mid": 73.4219, "buy": 587.6, "sell": 3456.85, "notional": 4044.45}, {"mid": 73.6865, "buy": 2285.45, "sell": 0.0, "notional": 2285.45}, {"mid": 73.951, "buy": 3477.7, "sell": 0.0, "notional": 3477.7}, {"mid": 74.2156, "buy": 593.0, "sell": 9119.3, "notional": 9712.3}, {"mid": 74.4802, "buy": 2530.3, "sell": 745.5, "notional": 3275.8}, {"mid": 74.7448, "buy": 1720.0, "sell": 0.0, "notional": 1720.0}, {"mid": 75.0094, "buy": 1574.45, "sell": 0.0, "notional": 1574.45}, {"mid": 75.274, "buy": 603.0, "sell": 0.0, "notional": 603.0}, {"mid": 75.5385, "buy": 528.65, "sell": 0.0, "notional": 528.65}, {"mid": 75.8031, "buy": 0.0, "sell": 2804.6, "notional": 2804.6}, {"mid": 76.0677, "buy": 1143.0, "sell": 0.0, "notional": 1143.0}], "poc": {"price": 70.51145833333334, "notional": 21710.0}, "value_area": {"low": 69.85, "high": 74.34791666666666, "share": 0.7347762240130368}}, "tiers": [{"label": "< EUR 500", "buy": 32408.35, "sell": 2615.5}, {"label": "EUR 500-2k", "buy": 40961.05, "sell": 6292.3}, {"label": "EUR 2k-10k", "buy": 44196.55, "sell": 15979.6}], "history": []};</script>
+<script>
+const D = window.__TV__;
+
+const THEMES = {
+  light: { surface:'#fcfcfb', ink:'#0b0b0b', ink2:'#52514e', muted:'#898781',
+           grid:'#e1e0d9', axis:'#c3c2b7', buy:'#2a78d6', sell:'#e34948', neutral:'#a8a7a0' },
+  dark:  { surface:'#1a1a19', ink:'#ffffff', ink2:'#c3c2b7', muted:'#898781',
+           grid:'#2c2c2a', axis:'#383835', buy:'#3987e5', sell:'#e66767', neutral:'#6e6d67' }
+};
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const nf3 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const eur  = v => (v < 0 ? '-' : '') + 'EUR ' + nf0.format(Math.abs(v));
+const seur = v => (v < 0 ? '-' : '+') + 'EUR ' + nf0.format(Math.abs(v));
+
+function currentTheme() {
+  const stamped = document.documentElement.getAttribute('data-theme');
+  if (stamped) return stamped;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function base(t) {
+  return {
+    paper_bgcolor: t.surface, plot_bgcolor: t.surface,
+    font: { family: FONT, size: 12, color: t.ink2 },
+    margin: { l: 66, r: 24, t: 28, b: 44 },
+    hoverlabel: { font: { family: FONT, size: 12 }, bordercolor: t.axis },
+    hovermode: 'closest',
+    legend: { orientation: 'h', y: 1.06, x: 0, font: { size: 12, color: t.ink2 } },
+    showlegend: true
+  };
+}
+
+function ax(t, extra) {
+  return Object.assign({
+    gridcolor: t.grid, zerolinecolor: t.axis, linecolor: t.axis,
+    tickfont: { size: 11, color: t.muted }, automargin: true,
+    title: { font: { size: 11, color: t.muted } }
+  }, extra || {});
+}
+
+const CONFIG = { displaylogo: false, responsive: true,
+  modeBarButtonsToRemove: ['select2d','lasso2d','autoScale2d','toggleSpikelines'] };
+
+/* ---------- 1. Intraday tape: price, flow per bucket, cumulative net ---------- */
+function drawTape(t) {
+  const bk = D.buckets.filter(b => b.n > 0);
+  const bt = bk.map(b => b.time);
+  const traces = [];
+
+  traces.push({
+    x: D.trades.map(r => r.time), y: D.trades.map(r => r.price),
+    type: 'scatter', mode: 'lines', name: 'Price',
+    line: { color: t.ink, width: 2, shape: 'hv' },
+    hovertemplate: '%{x|%H:%M:%S}<br>%{y:,.3f}<extra>Price</extra>',
+    xaxis: 'x', yaxis: 'y', showlegend: false
+  });
+
+  if (D.showMarkers) {
+    const maxN = Math.max(...D.trades.map(r => r.notional), 1);
+    for (const [side, name, color] of [['B','Buy',t.buy], ['S','Sell',t.sell]]) {
+      const rows = D.trades.filter(r => r.side === side);
+      if (!rows.length) continue;
+      traces.push({
+        x: rows.map(r => r.time), y: rows.map(r => r.price),
+        type: 'scatter', mode: 'markers', name: name, legendgroup: side,
+        marker: {
+          color: color, opacity: 0.75,
+          size: rows.map(r => 8 + 14 * Math.sqrt(r.notional / maxN)),
+          line: { width: 2, color: t.surface }
+        },
+        customdata: rows.map(r => [r.qty, r.notional]),
+        hovertemplate: '%{x|%H:%M:%S}<br>%{y:,.3f} x %{customdata[0]:,.0f}<br>' +
+                       'EUR %{customdata[1]:,.0f}<extra>' + name + '</extra>',
+        xaxis: 'x', yaxis: 'y', showlegend: false
+      });
+    }
+  }
+
+  traces.push({
+    x: bt, y: bk.map(b => b.buy), type: 'bar', name: 'Buy', legendgroup: 'B',
+    marker: { color: t.buy, line: { width: 0 } },
+    hovertemplate: '%{x|%H:%M}<br>Buy EUR %{y:,.0f}<extra></extra>',
+    xaxis: 'x2', yaxis: 'y2'
+  });
+  traces.push({
+    x: bt, y: bk.map(b => -b.sell), type: 'bar', name: 'Sell', legendgroup: 'S',
+    marker: { color: t.sell, line: { width: 0 } },
+    customdata: bk.map(b => b.sell),
+    hovertemplate: '%{x|%H:%M}<br>Sell EUR %{customdata:,.0f}<extra></extra>',
+    xaxis: 'x2', yaxis: 'y2'
+  });
+
+  // Split the cumulative line at zero so its sign is legible. Each arm is nulled out
+  // where it does not apply rather than clamped to zero: clamping lays a flat coloured
+  // line along the axis for the whole session and invents a series the data does not
+  // contain. Nulls break the line instead, which is what a sign change actually is.
+  const cum = bk.map(b => b.cum);
+  const arm = (sign) => cum.map(v => (v === 0 ? 0 : (Math.sign(v) === sign ? v : null)));
+
+  if (cum.some(v => v > 0)) {
+    traces.push({
+      x: bt, y: arm(1), type: 'scatter', mode: 'lines', name: 'Cumulative net',
+      fill: 'tozeroy', line: { color: t.buy, width: 2 }, fillcolor: t.buy + '2e',
+      connectgaps: false, hoverinfo: 'skip',
+      xaxis: 'x3', yaxis: 'y3', showlegend: false
+    });
+  }
+  if (cum.some(v => v < 0)) {
+    traces.push({
+      x: bt, y: arm(-1), type: 'scatter', mode: 'lines',
+      fill: 'tozeroy', line: { color: t.sell, width: 2 }, fillcolor: t.sell + '2e',
+      connectgaps: false, hoverinfo: 'skip',
+      xaxis: 'x3', yaxis: 'y3', showlegend: false
+    });
+  }
+  traces.push({
+    x: bt, y: cum, type: 'scatter', mode: 'lines', line: { width: 0 },
+    hovertemplate: '%{x|%H:%M}<br>Cumulative %{y:+,.0f} EUR<extra></extra>',
+    xaxis: 'x3', yaxis: 'y3', showlegend: false
+  });
+
+  const layout = Object.assign(base(t), {
+    barmode: 'relative', bargap: 0.25,
+    margin: { l: 74, r: 24, t: 34, b: 46 },
+    xaxis:  ax(t, { domain: [0, 1], anchor: 'y',  showticklabels: false, showgrid: false }),
+    xaxis2: ax(t, { domain: [0, 1], anchor: 'y2', matches: 'x', showticklabels: false, showgrid: false }),
+    xaxis3: ax(t, { domain: [0, 1], anchor: 'y3', matches: 'x', showgrid: false }),
+    yaxis:  ax(t, { domain: [0.56, 1.0], title: { text: 'Price EUR', font: { size: 11, color: t.muted } },
+                    tickformat: ',.2f' }),
+    yaxis2: ax(t, { domain: [0.30, 0.50], title: { text: 'Flow per bucket', font: { size: 11, color: t.muted } },
+                    tickformat: ',.0f', zeroline: true }),
+    yaxis3: ax(t, { domain: [0, 0.22], title: { text: 'Cumulative net', font: { size: 11, color: t.muted } },
+                    tickformat: ',.0f', zeroline: true }),
+    shapes: [{
+      type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y',
+      y0: D.vwap, y1: D.vwap, line: { color: t.muted, width: 1.5, dash: 'dot' }
+    }],
+    annotations: [{
+      xref: 'paper', x: 1, xanchor: 'right', yref: 'y', y: D.vwap, yanchor: 'bottom',
+      text: 'VWAP ' + nf3.format(D.vwap), showarrow: false,
+      font: { size: 11, color: t.muted }
+    }]
+  });
+
+  Plotly.react('chart-tape', traces, layout, CONFIG);
+}
+
+/* ---------- 2. Volume profile: where buying and selling actually happened ---------- */
+function drawProfile(t) {
+  const lv = D.profile.levels.filter(l => l.notional > 0);
+  const y = lv.map(l => l.mid);
+  const maxSide = Math.max(...lv.map(l => Math.max(l.buy, l.sell)), 1);
+
+  const traces = [
+    { x: lv.map(l => l.buy), y: y, type: 'bar', orientation: 'h', name: 'Buy',
+      marker: { color: t.buy, line: { width: 0 } },
+      hovertemplate: '%{y:,.3f}<br>Buy EUR %{x:,.0f}<extra></extra>' },
+    { x: lv.map(l => -l.sell), y: y, type: 'bar', orientation: 'h', name: 'Sell',
+      marker: { color: t.sell, line: { width: 0 } },
+      customdata: lv.map(l => l.sell),
+      hovertemplate: '%{y:,.3f}<br>Sell EUR %{customdata:,.0f}<extra></extra>' }
+  ];
+
+  const step = niceStep(maxSide);
+  const tv = [], tt = [];
+  for (let v = -Math.ceil(maxSide / step) * step; v <= maxSide + step / 2; v += step) {
+    tv.push(v); tt.push(nf0.format(Math.abs(v)));
+  }
+
+  const shapes = [], anns = [];
+  if (D.profile.value_area) {
+    shapes.push({ type: 'rect', xref: 'paper', x0: 0, x1: 1, yref: 'y',
+      y0: D.profile.value_area.low, y1: D.profile.value_area.high,
+      fillcolor: t.muted, opacity: 0.16, line: { width: 0 }, layer: 'below' });
+  }
+  if (D.profile.poc) {
+    shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y',
+      y0: D.profile.poc.price, y1: D.profile.poc.price,
+      line: { color: t.ink, width: 1.5, dash: 'dot' } });
+    anns.push({ xref: 'paper', x: 0.02, xanchor: 'left', yref: 'y', y: D.profile.poc.price,
+      yanchor: 'bottom', text: 'POC ' + nf3.format(D.profile.poc.price),
+      showarrow: false, font: { size: 11, color: t.ink } });
+  }
+
+  const layout = Object.assign(base(t), {
+    barmode: 'relative', bargap: 0.2,
+    margin: { l: 66, r: 20, t: 30, b: 52 },
+    xaxis: ax(t, { title: { text: 'Notional EUR  (sell / buy)', font: { size: 11, color: t.muted } },
+                   tickvals: tv, ticktext: tt, zeroline: true, zerolinewidth: 1.5 }),
+    yaxis: ax(t, { title: { text: 'Price EUR', font: { size: 11, color: t.muted } },
+                   tickformat: ',.2f', showgrid: false }),
+    shapes: shapes, annotations: anns
+  });
+
+  Plotly.react('chart-profile', traces, layout, CONFIG);
+}
+
+function niceStep(max) {
+  const raw = max / 3;
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
+  const n = raw / mag;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag;
+}
+
+/* ---------- 3. Flow by trade size ---------- */
+function drawTiers(t) {
+  // Labels sit outside the bar end: white on the red fill misses text contrast, and a
+  // label inside a short bar gets clipped.
+  const ti = D.tiers;
+  const traces = [
+    { x: ti.map(r => r.buy), y: ti.map(r => r.label), type: 'bar', orientation: 'h',
+      name: 'Buy', marker: { color: t.buy, line: { width: 0 } },
+      text: ti.map(r => r.buy > 0 ? eur(r.buy) : ''), textposition: 'outside',
+      cliponaxis: false, outsidetextfont: { color: t.ink2, size: 11 },
+      hovertemplate: '%{y}<br>Buy EUR %{x:,.0f}<extra></extra>' },
+    { x: ti.map(r => r.sell), y: ti.map(r => r.label), type: 'bar', orientation: 'h',
+      name: 'Sell', marker: { color: t.sell, line: { width: 0 } },
+      text: ti.map(r => r.sell > 0 ? eur(r.sell) : ''), textposition: 'outside',
+      cliponaxis: false, outsidetextfont: { color: t.ink2, size: 11 },
+      hovertemplate: '%{y}<br>Sell EUR %{x:,.0f}<extra></extra>' }
+  ];
+
+  const layout = Object.assign(base(t), {
+    barmode: 'group', bargap: 0.46, bargroupgap: 0.16,
+    margin: { l: 110, r: 96, t: 30, b: 52 },
+    xaxis: ax(t, { title: { text: 'Notional EUR', font: { size: 11, color: t.muted } },
+                   tickformat: ',.0f' }),
+    yaxis: ax(t, { showgrid: false, automargin: true })
+  });
+
+  Plotly.react('chart-tiers', traces, layout, CONFIG);
+}
+
+/* ---------- 4. Session history (two single-measure charts, never a dual axis) ---------- */
+function drawHistory(t) {
+  if (!D.history.length) return;
+  const d = D.history.map(h => h.date);
+
+  Plotly.react('chart-hist-flow', [{
+    x: d, y: D.history.map(h => h.net), type: 'bar', name: 'Net flow',
+    marker: { color: D.history.map(h => h.net >= 0 ? t.buy : t.sell), line: { width: 0 } },
+    hovertemplate: '%{x}<br>Net %{y:+,.0f} EUR<extra></extra>', showlegend: false
+  }], Object.assign(base(t), {
+    showlegend: false, bargap: 0.35,
+    margin: { l: 70, r: 20, t: 30, b: 46 },
+    xaxis: ax(t, { type: 'category', showgrid: false }),
+    yaxis: ax(t, { title: { text: 'Net flow EUR', font: { size: 11, color: t.muted } },
+                   tickformat: ',.0f', zeroline: true })
+  }), CONFIG);
+
+  Plotly.react('chart-hist-price', [{
+    x: d, y: D.history.map(h => h.close), type: 'scatter', mode: 'lines+markers',
+    name: 'Close', line: { color: t.ink, width: 2 },
+    marker: { size: 8, color: t.ink, line: { width: 2, color: t.surface } },
+    hovertemplate: '%{x}<br>Close %{y:,.3f}<extra></extra>', showlegend: false
+  }], Object.assign(base(t), {
+    showlegend: false,
+    margin: { l: 70, r: 20, t: 30, b: 46 },
+    xaxis: ax(t, { type: 'category', showgrid: false }),
+    yaxis: ax(t, { title: { text: 'Close EUR', font: { size: 11, color: t.muted } },
+                   tickformat: ',.2f' })
+  }), CONFIG);
+}
+
+function drawAll() {
+  const t = THEMES[currentTheme()];
+  drawTape(t); drawProfile(t); drawTiers(t); drawHistory(t);
+}
+
+document.getElementById('theme-toggle').addEventListener('click', () => {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('tv-theme', next); } catch (e) {}
+  drawAll();
+});
+
+try {
+  const saved = localStorage.getItem('tv-theme');
+  if (saved) document.documentElement.setAttribute('data-theme', saved);
+} catch (e) {}
+
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (!document.documentElement.getAttribute('data-theme')) drawAll();
+});
+
+drawAll();
+</script>
+</body>
+</html>
